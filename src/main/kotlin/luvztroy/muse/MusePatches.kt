@@ -134,8 +134,8 @@ private fun behaviorFor(versionName: String?) = when (versionName) {
         jsonGroup = "jsonhooks16", expectedFields = 4)
     "18.0.0.14.161" -> Behavior(jsonGroup = "jsonhooks18")
     "20.0.0.10.143" -> Behavior(jsonGroup = "jsonhooks20", expectedFields = 6)
-    "21.0.0.9.138" -> Behavior(jsonGroup = "jsonhooks21", expectedFields = 0,
-        broadcastVariant = "inlined")
+    // Muse 21 has no jsonhooks group: see applyJson21.
+    "21.0.0.9.138" -> Behavior(expectedFields = 0, broadcastVariant = "inlined")
     else -> Behavior()
 }
 
@@ -731,6 +731,16 @@ val museDebugLongPress21 = bytecodePatch(
 // JsonMenuHelper21 (jsonhelper21 group). Item ids 4/5 and titles match
 // the older jsonhooks groups.
 private fun BytecodePatchContext.applyJson21() {
+    // Muse 21 made FragmentActivity.onActivityResult final, so the older
+    // groups' added AuraMainActivity.onActivityResult override is a
+    // LinkageError on launch (bundle 1.3.4 crash). Hook the inherited
+    // method itself instead: Android dispatches the picker result here,
+    // the bridge ignores every request code except its own export/import
+    // codes, and the original FragmentActivity body still runs after it.
+    method("Landroidx/fragment/app/FragmentActivity;",
+        "onActivityResult(IILandroid/content/Intent;)V").addInstructions(0, """
+        invoke-static {p0, p1, p2, p3}, Lcom/facebook/aura/settings/internal/mcdebug/AuraMCDebugJsonBridge;->onActivityResult(Landroid/app/Activity;IILandroid/content/Intent;)V
+    """.trimIndent())
     val helper = "Lcom/facebook/aura/settings/internal/mcdebug/JsonMenuHelper21;"
     val builder = Resolved.jsonMenu!!
     val builderMethod = method(builder.originalClassDef.type, builder.originalMethod.id())
@@ -805,9 +815,12 @@ val museJsonFlags = bytecodePatch(
         // OptionsMenu bodies differ structurally between versions, not only
         // by obfuscated names, so the per-version smali groups stay. The
         // fingerprint check above replaces the old opcode-hash guard.
-        replaceBodies(Resolved.behavior.jsonGroup,
-            setOf("Lcom/facebook/aura/main/AuraMainActivity;->onActivityResult(IILandroid/content/Intent;)V"))
-        if (packageMetadata.versionName == "21.0.0.9.138") applyJson21()
+        if (packageMetadata.versionName == "21.0.0.9.138") {
+            applyJson21()
+        } else {
+            replaceBodies(Resolved.behavior.jsonGroup,
+                setOf("Lcom/facebook/aura/main/AuraMainActivity;->onActivityResult(IILandroid/content/Intent;)V"))
+        }
         if (packageMetadata.versionName == "16.0.0.2.159") wireMuse16JsonActions()
     }
 }

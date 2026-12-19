@@ -16,7 +16,7 @@ fetch json-20240303.jar https://repo.maven.apache.org/maven2/org/json/json/20240
 if [[ ! -x .tools/kotlin/kotlinc/bin/kotlinc ]]; then unzip -q .tools/kotlin-compiler-2.4.21.zip -d .tools/kotlin; fi
 RUNTIME="$PWD/.tools/morphe-desktop-1.19.0-all.jar"
 javac --release 11 -cp "$RUNTIME" -d build/tools tools/Assemble.java
-for group in templates jsonhooks jsonhooks14 jsonhooks15 jsonhooks15_9 jsonhooks16 jsonhooks18 jsonhooks19 jsonhooks20 jsonhooks21 jsonhelper21 longpress21; do
+for group in templates jsonhooks jsonhooks14 jsonhooks15 jsonhooks15_9 jsonhooks16 jsonhooks18 jsonhooks19 jsonhooks20 jsonhelper21 longpress21; do
   java -cp "$RUNTIME:build/tools" Assemble "src/replacements/$group" "build/resources/muse/$group.dex"
 done
 # With AUDIT_APK_19=/path/to/muse_19.apk set, fail the build if any
@@ -35,7 +35,7 @@ if [[ -n "${AUDIT_APK_20:-}" ]]; then
 fi
 # With AUDIT_APK_21=/path/to/muse_21.apk set, same for Muse 21.
 if [[ -n "${AUDIT_APK_21:-}" ]]; then
-  python3 tools/audit_refs.py "$AUDIT_APK_21" src/replacements/jsonhooks21 src/replacements/jsonhelper21 \
+  python3 tools/audit_refs.py "$AUDIT_APK_21" src/replacements/jsonhelper21 \
     src/replacements/longpress21 src/replacements/templates \
     tools/jsonbridge tools/crashclipboard
 fi
@@ -53,15 +53,15 @@ cat > build/MANIFEST.MF <<'EOF'
 Manifest-Version: 1.0
 Name: luvztroy patches
 Description: Clone, MC Debug, top-left menu long-press, Mobile Config JSON import/export, local trust and crash log clipboard
-Version: 1.3.4
+Version: 1.3.5
 Patcher-Version: 2.0.0
 Author: luvztroy custom patches
 License: GPL-3.0-only
 
 EOF
-jar --create --file build/libs/muse-patches-1.3.4.mpp --manifest build/MANIFEST.MF -C build/classes . -C build/resources . -C . LICENSE -C . NOTICE
+jar --create --file build/libs/muse-patches-1.3.5.mpp --manifest build/MANIFEST.MF -C build/classes . -C build/resources . -C . LICENSE -C . NOTICE
 jar --create --file build/patch-classes.jar -C build/classes .
 java -cp .tools/r8-9.1.31.jar com.android.tools.r8.D8 --release --min-api 26 --lib .tools/android-4.1.1.4.jar --lib "${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk-amd64}" --classpath "$RUNTIME" --output build/dex build/patch-classes.jar
-jar --update --file build/libs/muse-patches-1.3.4.mpp -C build/dex classes.dex
-java -jar "$RUNTIME" list-patches --patches build/libs/muse-patches-1.3.4.mpp -p -v
-sha256sum build/libs/muse-patches-1.3.4.mpp
+jar --update --file build/libs/muse-patches-1.3.5.mpp -C build/dex classes.dex
+java -jar "$RUNTIME" list-patches --patches build/libs/muse-patches-1.3.5.mpp -p -v
+sha256sum build/libs/muse-patches-1.3.5.mpp
