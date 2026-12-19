@@ -379,9 +379,11 @@ class _Verifier:
         def dest_reg(o):
             op, unit = ops[o], units[o]
             if op in (0x01, 0x04, 0x07, 0x12, 0x20, 0x21, 0x23) or \
-                    0x44 <= op <= 0x58 or 0x7B <= op <= 0x8F or \
+                    0x52 <= op <= 0x58 or 0x7B <= op <= 0x8F or \
                     0xB0 <= op <= 0xE2:
                 return (unit >> 8) & 0xF
+            if 0x44 <= op <= 0x4A:  # aget* 23x: dest is the full byte
+                return unit >> 8
             if op in (0x02, 0x05, 0x08, 0x0A, 0x0B, 0x0C, 0x0D, 0x13,
                       0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B,
                       0x1C, 0x1F, 0x22) or 0x2D <= op <= 0x31 or \
@@ -400,8 +402,8 @@ class _Verifier:
                 return units[o + 1]
             if op in (0x03, 0x06, 0x09):
                 return units[o + 2]
-            if op == 0x46:  # aget-object: array register
-                return unit >> 12
+            if op == 0x46:  # aget-object 23x: array register is B
+                return units[o + 1] & 0xFF
             return None
 
         dests = [dest_reg(o) for o in range(insns_size)]
@@ -625,12 +627,12 @@ class _Verifier:
                 set_reg(a_byte, "P")
             elif 0x44 <= op <= 0x4A:
                 if op == 0x46:
-                    arr = get_reg(a_high)
+                    arr = get_reg(units[o + 1] & 0xFF)
                     arr_name = self._tnames[arr] if arr >= 4 else ""
                     comp = arr_name[1:] if arr_name.startswith("[") else "Ljava/lang/Object;"
-                    set_reg(a_low, comp if comp.startswith(("L", "[")) else "P")
+                    set_reg(a_byte, comp if comp.startswith(("L", "[")) else "P")
                 else:
-                    set_reg(a_low, "W" if op == 0x45 else "P")
+                    set_reg(a_byte, "W" if op == 0x45 else "P")
             elif 0x60 <= op <= 0x66:
                 field = dex.field_ref(units[o + 1])
                 set_reg(a_byte, field[2] if op == 0x62 else
