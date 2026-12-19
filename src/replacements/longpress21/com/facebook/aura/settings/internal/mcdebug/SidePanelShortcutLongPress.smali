@@ -1,11 +1,11 @@
-# Muse 20 (20.0.0.10.143, versionCode 1062501698) adaptation of longpress19.
+# Muse 21 (21.0.0.9.138, versionCode 1062601612) long-press.
 .class public final Lcom/facebook/aura/settings/internal/mcdebug/SidePanelShortcutLongPress;
-.super LX/GW4;
+.super LX/8F7;
 .source ""
 .implements Lkotlin/jvm/functions/Function0;
 .annotation system Ldalvik/annotation/Signature;
     value = {
-        "LX/GW4;",
+        "LX/8F7;",
         "Lkotlin/jvm/functions/Function0<",
         "Lkotlin/Unit;",
         ">;"
@@ -16,7 +16,7 @@
     .locals 1
     iput-object p1, p0, Lcom/facebook/aura/settings/internal/mcdebug/SidePanelShortcutLongPress;->callback:Lcom/facebook/aura/settings/internal/mcdebug/SidePanelShortcutCallback;
     const/4 v0, 0x0
-    invoke-direct {p0, v0}, LX/GW4;-><init>(I)V
+    invoke-direct {p0, v0}, LX/8F7;-><init>(I)V
     return-void
 .end method
 .method public bridge synthetic invoke()Ljava/lang/Object;

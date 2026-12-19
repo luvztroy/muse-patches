@@ -7,6 +7,7 @@ import app.morphe.patcher.anyInstruction
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.*
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.replaceInstructions
 import app.morphe.patcher.string
 import app.morphe.patcher.util.matchSingle
 import app.morphe.patcher.util.registersUsed
@@ -23,6 +24,7 @@ import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction21c
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction31c
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction21t
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction22t
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction22c
 import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
@@ -76,7 +78,8 @@ private fun requireInput(metadata: PackageMetadata) {
         metadata.versionName == "16.0.0.2.159" && metadata.versionCode == "1062101702" ||
         metadata.versionName == "18.0.0.14.161" && metadata.versionCode == "1062301956" ||
         metadata.versionName == "19.0.0.18.147" && metadata.versionCode == "1062401822" ||
-        metadata.versionName == "20.0.0.10.143" && metadata.versionCode == "1062501698"
+        metadata.versionName == "20.0.0.10.143" && metadata.versionCode == "1062501698" ||
+        metadata.versionName == "21.0.0.9.138" && metadata.versionCode == "1062601612"
     )) {
         throw PatchException("Requires a supported original Muse APK.")
     }
@@ -91,12 +94,13 @@ private val museCompatibility = Compatibility(
         AppTarget(version = "16.0.0.2.159", versionCode = 1062101702, minSdk = 29),
         AppTarget(version = "18.0.0.14.161", versionCode = 1062301956, minSdk = 29),
         AppTarget(version = "19.0.0.18.147", versionCode = 1062401822, minSdk = 29),
-        AppTarget(version = "20.0.0.10.143", versionCode = 1062501698, minSdk = 29)
+        AppTarget(version = "20.0.0.10.143", versionCode = 1062501698, minSdk = 29),
+        AppTarget(version = "21.0.0.9.138", versionCode = 1062601612, minSdk = 29)
     )
 )
-private val longPressCompatibility20 = Compatibility(
+private val longPressCompatibility21 = Compatibility(
     packageName = ORIGINAL, name = "Muse", apkFileType = ApkFileType.APK_REQUIRED,
-    targets = listOf(AppTarget(version = "20.0.0.10.143", versionCode = 1062501698, minSdk = 29))
+    targets = listOf(AppTarget(version = "21.0.0.9.138", versionCode = 1062601612, minSdk = 29))
 )
 
 // Per-version behavior differences that fingerprints cannot express. New
@@ -110,6 +114,7 @@ private data class Behavior(
     val ownAppExtra: Boolean = false,
     val gateVariant: String = "field",
     val whatsappVariant: String = "modern",
+    val broadcastVariant: String = "receiver",
     val jsonGroup: String = "jsonhooks19",
     val expectedFields: Int = 5
 )
@@ -129,6 +134,8 @@ private fun behaviorFor(versionName: String?) = when (versionName) {
         jsonGroup = "jsonhooks16", expectedFields = 4)
     "18.0.0.14.161" -> Behavior(jsonGroup = "jsonhooks18")
     "20.0.0.10.143" -> Behavior(jsonGroup = "jsonhooks20", expectedFields = 6)
+    "21.0.0.9.138" -> Behavior(jsonGroup = "jsonhooks21", expectedFields = 0,
+        broadcastVariant = "inlined")
     else -> Behavior()
 }
 
@@ -255,6 +262,83 @@ private object IconSurfaceFingerprint20 : Fingerprint(
         "L", "L", "Z", "F", "L", "I", "I", "I"
     )
 )
+// Muse 21 is heavily obfuscated: internal names are gone, so the v21
+// fingerprints below are structural (field sets, strings, signatures)
+// except where a version-pinned long-press target has no stable surface.
+private object McDebugFingerprint21 : Fingerprint(
+    returnType = "Z",
+    parameters = emptyList(),
+    custom = { method, classDef ->
+        val refs = method.implementation?.instructions?.mapNotNull { ref(it) } ?: emptyList()
+        classDef.fields.count { it.type.startsWith("LX/") } > 50 &&
+            refs.size == 4 &&
+            refs[0].endsWith("->A00:LX/6D6;") &&
+            refs[2].startsWith("${classDef.type}->") &&
+            refs[3].contains("(Ljava/lang/Object;LX/DDU;)Z")
+    }
+)
+private object OwnAppCallerFingerprint21 : Fingerprint(
+    returnType = "V",
+    parameters = listOf("Landroid/content/Context;", "L", "L"),
+    isStatic = true,
+    strings = listOf("Missing required Caller Domains "),
+    custom = { method, classDef -> method.parameterTypes[2].toString() == classDef.type }
+)
+private object WhatsAppFingerprint21 : Fingerprint(
+    name = "invoke",
+    returnType = "Ljava/lang/Object;",
+    parameters = emptyList(),
+    strings = listOf(
+        "content://com.whatsapp.accesslibraryprovider.credentials.FamilyAppsCredentialsProvider"
+    )
+)
+private object JsonMenuFingerprint21 : Fingerprint(
+    name = "invoke",
+    returnType = "Ljava/lang/Object;",
+    parameters = listOf("Ljava/lang/Object;", "Ljava/lang/Object;"),
+    custom = { _, classDef ->
+        classDef.fields.map { it.name to it.type }.toSet() == setOf(
+            "\$clearOverridesMenuItem" to "Ljava/lang/String;",
+            "\$forceEmergencyPushMenuItem" to "Ljava/lang/String;",
+            "\$forceRefreshMenuItem" to "Ljava/lang/String;",
+            "\$onOpenOverlayConfigs" to "Lkotlin/jvm/functions/Function0;",
+            "\$overlayConfigsMenuItem" to "Ljava/lang/String;"
+        )
+    }
+)
+private object JsonMenuItemFingerprint21 : Fingerprint(
+    name = "invoke",
+    returnType = "Ljava/lang/Object;",
+    parameters = listOf("Ljava/lang/Object;"),
+    custom = { _, classDef ->
+        classDef.fields.map { it.name to it.type }.toSet() ==
+            setOf("\$t" to "I") +
+            (0..5).map { "A0$it" to "Ljava/lang/Object;" }.toSet() +
+            (6..8).map { "A0$it" to "Ljava/lang/String;" }.toSet()
+    }
+)
+private object HeaderButtonFingerprint21 : Fingerprint(
+    returnType = "V",
+    parameters = listOf("L", "L", "L", "Lkotlin/jvm/functions/Function0;", "I", "I", "Z"),
+    custom = { method, _ ->
+        val refs = method.implementation?.instructions?.mapNotNull { ref(it) } ?: emptyList()
+        refs.any { it == "LX/16n;->A03:LX/16n;" } &&
+            refs.any { it.startsWith("LX/0T5;->A03(LX/2qw;LX/2Uf;LX/2Uf;") }
+    }
+)
+private object IconSurfaceFingerprint21 : Fingerprint(
+    returnType = "V",
+    parameters = listOf(
+        "L", "L", "L", "L", "L", "L", "Ljava/lang/String;",
+        "Lkotlin/jvm/functions/Function0;", "F", "F", "I", "I", "I", "Z", "Z"
+    ),
+    custom = { method, classDef ->
+        classDef.type == "LX/0T5;" &&
+            method.implementation?.instructions?.any {
+                ref(it)?.startsWith("LX/2XM;->A01(LX/2XJ;LX/2PN;LX/2Uf;LX/47E;") == true
+            } == true
+    }
+)
 private object ApplicationFingerprint : Fingerprint(
     definingClass = "Lcom/facebook/aura/app/AuraApplication;",
     name = "attachBaseContext",
@@ -280,6 +364,8 @@ private object Resolved {
     var ownAppCaller: Match? = null
     var gate: Match? = null
     var whatsApp: Match? = null
+    var jsonMenu: Match? = null
+    var jsonMenuItem: Match? = null
     var trustClassTypes: Set<String> = emptySet()
 }
 
@@ -294,19 +380,28 @@ private val validateMuse = bytecodePatch {
         requireInput(packageMetadata)
         val behavior = behaviorFor(packageMetadata.versionName)
         Resolved.behavior = behavior
-        Resolved.mcDebug = McDebugFingerprint.matchSingle()
+        val is21 = packageMetadata.versionName == "21.0.0.9.138"
+        Resolved.mcDebug = if (is21) McDebugFingerprint21.matchSingle()
+            else McDebugFingerprint.matchSingle()
         Resolved.serviceTrust = ServiceTrustFingerprint.matchSingle()
-        JsonMenuItemFingerprint.matchSingle()
-        JsonMenuFingerprint.matchSingle()
+        if (is21) {
+            Resolved.jsonMenuItem = JsonMenuItemFingerprint21.matchSingle()
+            Resolved.jsonMenu = JsonMenuFingerprint21.matchSingle()
+        } else {
+            JsonMenuItemFingerprint.matchSingle()
+            JsonMenuFingerprint.matchSingle()
+        }
         if (!behavior.serviceOnlyTrust) {
             Resolved.trustCheck = TrustCheckFingerprint.matchSingle()
             Resolved.providerTrust = ProviderTrustFingerprint.matchSingle()
             Resolved.broadcastA = BroadcastTrustAFingerprint.matchSingle()
             Resolved.broadcastB = BroadcastTrustBFingerprint.matchSingle()
             Resolved.atomicTrust = AtomicTrustFingerprint.matchSingle()
-            Resolved.ownAppCaller = OwnAppCallerFingerprint.matchSingle()
+            Resolved.ownAppCaller = if (is21) OwnAppCallerFingerprint21.matchSingle()
+                else OwnAppCallerFingerprint.matchSingle()
             Resolved.gate = GateFingerprint.matchSingle()
-            Resolved.whatsApp = WhatsAppFingerprint.matchSingle()
+            Resolved.whatsApp = if (is21) WhatsAppFingerprint21.matchSingle()
+                else WhatsAppFingerprint.matchSingle()
             Resolved.trustClassTypes = setOf(
                 Resolved.trustCheck!!.originalClassDef.type,
                 Resolved.serviceTrust!!.originalClassDef.type,
@@ -373,8 +468,9 @@ private val cloneResources = resourcePatch {
         if (accountTypes != 1) throw PatchException("Expected one account-authenticator, got $accountTypes")
         var labels = 0
         // Share-target label string moved: 0x7f120006 on 19 and earlier,
-        // 0x7f120001 on 20 ("Ask Muse" in both; ids shift between builds).
-        val labelId = if (packageMetadata.versionName == "20.0.0.10.143") 0x7f120001L else 0x7f120006L
+        // 0x7f120001 on 20 and 21 ("Ask Muse" in both; ids shift between builds).
+        val labelId = if (packageMetadata.versionName in setOf("20.0.0.10.143", "21.0.0.9.138"))
+            0x7f120001L else 0x7f120006L
         decode("res/values*/strings.xml").forEach { path ->
             document(path).use { doc ->
                 val strings = doc.getElementsByTagName("string")
@@ -559,82 +655,141 @@ val museCrashClipboard = bytecodePatch(
 }
 
 private fun BytecodePatchContext.applyLongPress() {
-    val header = HeaderButtonFingerprint.matchSingle()
+    // Muse 21 header: LX/15k.A00(composer, modifier, enum, onClick, ...)
+    // forwards onClick (v18) to the icon surface LX/0T5.A03 at one call site.
+    val header = HeaderButtonFingerprint21.matchSingle()
     val headerMethod = method(header.originalClassDef.type, header.originalMethod.id())
     val headerImpl = headerMethod.implementation!!
-    val iconButtonCall = headerImpl.instructions.indices.singleOrNull { index ->
-        ref(headerImpl.instructions[index])?.startsWith(
-            "Lcom/facebook/aura/vds/compose/button/AuraElevatedButtonKt;->AuraElevatedIconButton-"
-        ) == true
-    } ?: throw PatchException("Side Panel icon-button call changed; unsupported build")
-    val callRegisters = headerImpl.instructions[iconButtonCall].registersUsed
-    // AuraElevatedIconButton(icon, description, onClick, modifier, ..., scope, ...)
-    val onClickRegister = callRegisters[2]
-    val scopeParamRegister = headerImpl.registerCount - 3
-    val scopeRegister = headerImpl.instructions.indices.firstNotNullOfOrNull { index ->
-        val instruction = headerImpl.instructions[index]
-        if (instruction.opcode == Opcode.MOVE_OBJECT_FROM16 &&
-            (instruction as? TwoRegisterInstruction)?.registerB == scopeParamRegister
-        ) (instruction as TwoRegisterInstruction).registerA else null
-    } ?: throw PatchException("Composer scope register not found")
-    val scopeType = header.originalMethod.parameterTypes[4].toString()
-    val buttonParamRegister = headerImpl.registerCount -
-        header.originalMethod.parameterTypes.size
-    val buttonRegister = headerImpl.instructions.indices.firstNotNullOfOrNull { index ->
-        val instruction = headerImpl.instructions[index]
-        if (instruction.opcode == Opcode.MOVE_OBJECT_FROM16 &&
-            (instruction as? TwoRegisterInstruction)?.registerB == buttonParamRegister
-        ) (instruction as TwoRegisterInstruction).registerA else null
-    } ?: throw PatchException("Side Panel button register not found")
-    val maybeWrapRef = com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference(
-        "Lcom/facebook/aura/settings/internal/mcdebug/SidePanelShortcutCallback;", "maybeWrap",
-        listOf("Lcom/facebook/aura/header/view/HeaderLeadingButton;",
-            "Lkotlin/jvm/functions/Function0;", scopeType),
-        "Lkotlin/jvm/functions/Function0;")
-    headerImpl.addInstruction(iconButtonCall,
-        com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction35c(
-            Opcode.INVOKE_STATIC, 3, buttonRegister, onClickRegister, scopeRegister, 0, 0, maybeWrapRef))
-    headerImpl.addInstruction(iconButtonCall + 1, BuilderInstruction11x(Opcode.MOVE_RESULT_OBJECT, onClickRegister))
+    val surfaceCall = headerImpl.instructions.indices.singleOrNull { index ->
+        ref(headerImpl.instructions[index])?.startsWith("LX/0T5;->A03(LX/2qw;LX/2Uf;LX/2Uf;") == true
+    } ?: throw PatchException("Side Panel icon surface call changed; unsupported build")
+    val callRegisters = headerImpl.instructions[surfaceCall].registersUsed
+    if (callRegisters.size != 16) throw PatchException("Side Panel icon surface registers changed")
+    val composerRegister = callRegisters[0]
+    val onClickRegister = callRegisters[7]
+    // Enum register: the move-object/from16 feeding parameter 2 (v24 in the
+    // stock build), found via the SidePanel comparison operand instead.
+    val sidePanelRead = headerImpl.instructions.indices.singleOrNull { index ->
+        ref(headerImpl.instructions[index]) == "LX/16n;->A03:LX/16n;"
+    } ?: throw PatchException("Side Panel enum read changed; unsupported build")
+    val compare = headerImpl.instructions.getOrNull(sidePanelRead + 1) as? TwoRegisterInstruction
+        ?: throw PatchException("Side Panel enum comparison changed")
+    val enumRegister = compare.registerA
+    // onClick is moved into a high register for the range call; wrap from
+    // its source register instead, since invoke-static only takes v0-v15.
+    val onClickMove = headerImpl.instructions.getOrNull(surfaceCall - 1)
+        as? TwoRegisterInstruction
+        ?: throw PatchException("Side Panel onClick move changed")
+    if (onClickMove.registerA != onClickRegister) throw PatchException(
+        "Side Panel onClick move target changed")
+    val onClickSource = onClickMove.registerB
+    headerMethod.addInstructions(surfaceCall, """
+        invoke-static {v$enumRegister, v$onClickSource, v$composerRegister}, Lcom/facebook/aura/settings/internal/mcdebug/SidePanelShortcutCallback;->maybeWrap(LX/16n;Lkotlin/jvm/functions/Function0;LX/2qw;)Lkotlin/jvm/functions/Function0;
+        move-result-object v$onClickRegister
+    """.trimIndent())
 
-    val surface = IconSurfaceFingerprint20.matchSingle()
+    // Icon surface LX/0T5.A02 builds its clickable modifier with
+    // LX/2XM.A01(indication, role, modifier, interaction, label, onClick,
+    // enabled). Swap that one call for maybeCombinedClickable, which
+    // upgrades to combinedClickable only for the Side Panel callback.
+    val surface = IconSurfaceFingerprint21.matchSingle()
     val surfaceMethod = method(surface.originalClassDef.type, surface.originalMethod.id())
     val surfaceImpl = surfaceMethod.implementation!!
-    val surfaceCall = surfaceImpl.instructions.indices.singleOrNull { index ->
+    val clickableCall = surfaceImpl.instructions.indices.singleOrNull { index ->
         ref(surfaceImpl.instructions[index])?.startsWith(
-            "Lcom/facebook/aura/vds/compose/surface/AuraElevatedSurfaceKt;->auraElevatedSurface("
+            "LX/2XM;->A01(LX/2XJ;LX/2PN;LX/2Uf;LX/47E;"
         ) == true
-    } ?: throw PatchException("Elevated icon surface call changed; unsupported build")
-    val surfaceRegisters = surfaceImpl.instructions[surfaceCall].registersUsed
-    // auraElevatedSurface(modifier, colors, shape, interaction, onClick)
-    val modifierRegister = surfaceRegisters[0]
-    val surfaceOnClickRegister = surfaceRegisters[4]
-    val modifierType = surface.originalMethod.parameterTypes[3].toString()
-    // Composer scope is parameter 11 (a Float param precedes it).
-    val surfaceScopeType = surface.originalMethod.parameterTypes[11].toString()
-    val surfaceScopeRegister = surfaceImpl.instructions.indices.firstNotNullOfOrNull { index ->
-        val instruction = surfaceImpl.instructions[index]
-        if (instruction.opcode == Opcode.INVOKE_INTERFACE &&
-            ref(instruction)?.startsWith("$surfaceScopeType->") == true
-        ) instruction.registersUsed.firstOrNull() else null
-    } ?: throw PatchException("Composer scope register not found")
-    surfaceMethod.addInstructions(surfaceCall, """
-        invoke-static {v$modifierRegister, v$surfaceOnClickRegister, v$surfaceScopeRegister}, Lcom/facebook/aura/settings/internal/mcdebug/SidePanelShortcutCallback;->maybeAttachLongPress($modifierType${"Lkotlin/jvm/functions/Function0;"}$surfaceScopeType)$modifierType
-        move-result-object v$modifierRegister
-        invoke-static {v$surfaceOnClickRegister, v$surfaceOnClickRegister}, Lcom/facebook/aura/settings/internal/mcdebug/SidePanelShortcutCallback;->maybeKeepDefaultTap(Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
-        move-result-object v$surfaceOnClickRegister
+    } ?: throw PatchException("Elevated icon clickable call changed; unsupported build")
+    val clickableRegisters = surfaceImpl.instructions[clickableCall].registersUsed
+    if (clickableRegisters.size != 7) throw PatchException("Elevated icon clickable registers changed")
+    val resultRegister = (surfaceImpl.instructions.getOrNull(clickableCall + 1)
+        as? OneRegisterInstruction)?.registerA
+        ?: throw PatchException("Elevated icon clickable result changed")
+    val first = clickableRegisters.first()
+    val last = clickableRegisters.last()
+    surfaceMethod.replaceInstructions(clickableCall, """
+        invoke-static/range {v$first .. v$last}, Lcom/facebook/aura/settings/internal/mcdebug/SidePanelShortcutCallback;->maybeCombinedClickable(LX/2XJ;LX/2PN;LX/2Uf;LX/47E;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Z)LX/2Uf;
+        move-result-object v$resultRegister
     """.trimIndent())
     println("Debug long-press added to the Side Panel menu; tap behavior remains delegated to the original callback.")
 }
 
-val museDebugLongPress20 = bytecodePatch(
+val museDebugLongPress21 = bytecodePatch(
     name = "Debug settings long-press",
     description = "Open Internal Settings by long-pressing the top-left menu button.",
     default = true
 ) {
-    compatibleWith(longPressCompatibility20)
+    compatibleWith(longPressCompatibility21)
     dependsOn(museMcDebug)
-    extendWith("muse/longpress20.dex")
+    extendWith("muse/longpress21.dex")
     execute { applyLongPress() }
+}
+
+// Muse 21 OptionsMenu: the menu builder and click handler are merged
+// lambdas (LX/0Ht / LX/17S in the stock build), so instead of replacing
+// whole bodies, hook the item array and the item id read and delegate to
+// JsonMenuHelper21 (jsonhelper21 group). Item ids 4/5 and titles match
+// the older jsonhooks groups.
+private fun BytecodePatchContext.applyJson21() {
+    val helper = "Lcom/facebook/aura/settings/internal/mcdebug/JsonMenuHelper21;"
+    val builder = Resolved.jsonMenu!!
+    val builderMethod = method(builder.originalClassDef.type, builder.originalMethod.id())
+    val builderImpl = builderMethod.implementation!!
+    val arraySites = builderImpl.instructions.indices.filter { index ->
+        builderImpl.instructions[index].opcode == Opcode.FILLED_NEW_ARRAY &&
+            ref(builderImpl.instructions[index]) == "[LX/0Ql;"
+    }
+    if (arraySites.size != 2) throw PatchException(
+        "Expected two menu item arrays, got ${arraySites.size}; unsupported build")
+    val addItemsRef = com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference(
+        helper, "addItems", listOf("[LX/0Ql;"), "[LX/0Ql;")
+    // Higher index first so the lower site stays valid.
+    for (site in arraySites.sortedDescending()) {
+        val resultRegister = (builderImpl.instructions.getOrNull(site + 1)
+            as? OneRegisterInstruction)?.registerA
+            ?: throw PatchException("Menu item array result changed")
+        builderImpl.addInstruction(site + 2,
+            com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction35c(
+                Opcode.INVOKE_STATIC, 1, resultRegister, 0, 0, 0, 0, addItemsRef))
+        builderImpl.addInstruction(site + 3, BuilderInstruction11x(
+            Opcode.MOVE_RESULT_OBJECT, resultRegister))
+    }
+
+    val click = Resolved.jsonMenuItem!!
+    val clickMethod = method(click.originalClassDef.type, click.originalMethod.id())
+    val clickImpl = clickMethod.implementation!!
+    val idReads = clickImpl.instructions.indices.filter {
+        ref(clickImpl.instructions[it]) == "LX/0Ql;->A01:I"
+    }
+    if (idReads.size != 1) throw PatchException(
+        "Expected one menu item id read, got ${idReads.size}; unsupported build")
+    val idRead = idReads.single()
+    val idRegister = (clickImpl.instructions[idRead] as OneRegisterInstruction).registerA
+    // v0 is dead here: it held the null-check constant and every later
+    // branch overwrites it before reading.
+    val contextField = com.android.tools.smali.dexlib2.immutable.reference.ImmutableFieldReference(
+        click.originalClassDef.type, "A00", "Ljava/lang/Object;")
+    val handleRef = com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference(
+        helper, "handleClick", listOf("I", "Ljava/lang/Object;"), "Ljava/lang/Object;")
+    val unitField = com.android.tools.smali.dexlib2.immutable.reference.ImmutableFieldReference(
+        "Lkotlin/Unit;", "INSTANCE", "Lkotlin/Unit;")
+    val thisRegister = clickImpl.registerCount - 1
+    val insert = idRead + 1
+    val done = clickImpl.newLabelForIndex(insert)
+    clickImpl.addInstruction(insert, BuilderInstruction22c(
+        Opcode.IGET_OBJECT, 0, thisRegister, contextField))
+    clickImpl.addInstruction(insert + 1,
+        com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction35c(
+            Opcode.INVOKE_STATIC, 2, idRegister, 0, 0, 0, 0, handleRef))
+    clickImpl.addInstruction(insert + 2, BuilderInstruction11x(
+        Opcode.MOVE_RESULT_OBJECT, 0))
+    clickImpl.addInstruction(insert + 3, BuilderInstruction21t(
+        Opcode.IF_EQZ, 0, done))
+    clickImpl.addInstruction(insert + 4, BuilderInstruction21c(
+        Opcode.SGET_OBJECT, 0, unitField))
+    clickImpl.addInstruction(insert + 5, BuilderInstruction11x(
+        Opcode.RETURN_OBJECT, 0))
+    println("Mobile Config JSON import/export items added to the MC Debug menu.")
 }
 
 val museJsonFlags = bytecodePatch(
@@ -645,12 +800,14 @@ val museJsonFlags = bytecodePatch(
     compatibleWith(museCompatibility)
     dependsOn(museMcDebug)
     extendWith("muse/jsonbridge.dex")
+    extendWith("muse/jsonhelper21.dex")
     execute {
         // OptionsMenu bodies differ structurally between versions, not only
         // by obfuscated names, so the per-version smali groups stay. The
         // fingerprint check above replaces the old opcode-hash guard.
         replaceBodies(Resolved.behavior.jsonGroup,
             setOf("Lcom/facebook/aura/main/AuraMainActivity;->onActivityResult(IILandroid/content/Intent;)V"))
+        if (packageMetadata.versionName == "21.0.0.9.138") applyJson21()
         if (packageMetadata.versionName == "16.0.0.2.159") wireMuse16JsonActions()
     }
 }
@@ -700,13 +857,20 @@ private fun buildMuseLocalTrust() = bytecodePatch(
 
             listOf(Resolved.broadcastA!!, Resolved.broadcastB!!).forEach { broadcast ->
                 broadcast.method.returnEarly(true)
-                classMethod(broadcast) {
-                    it.parameterTypes.map { p -> p.toString() } == listOf(
-                        "Landroid/content/BroadcastReceiver;",
-                        "Landroid/content/Context;",
-                        "Landroid/content/Intent;"
-                    ) && it.returnType == "Landroid/content/Intent;"
-                }.addInstructions(0, "return-object p3")
+                if (behavior.broadcastVariant == "inlined") {
+                    // Muse 21 inlined the receiver sibling into
+                    // SecureBroadcastReceiverBase.onReceive, where the
+                    // trusted/same-key branches are already covered by the
+                    // provider and trust-check returnEarly patches above.
+                } else {
+                    classMethod(broadcast) {
+                        it.parameterTypes.map { p -> p.toString() } == listOf(
+                            "Landroid/content/BroadcastReceiver;",
+                            "Landroid/content/Context;",
+                            "Landroid/content/Intent;"
+                        ) && it.returnType == "Landroid/content/Intent;"
+                    }.addInstructions(0, "return-object p3")
+                }
             }
 
             val atomic = Resolved.atomicTrust!!
