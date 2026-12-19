@@ -23,7 +23,6 @@ import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction11x
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction21c
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction31c
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction21t
-import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction22t
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction22c
 import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile
 import com.android.tools.smali.dexlib2.iface.Method
@@ -35,7 +34,6 @@ import com.android.tools.smali.dexlib2.iface.value.StringEncodedValue
 import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
 import com.android.tools.smali.dexlib2.immutable.reference.ImmutableStringReference
 import com.android.tools.smali.dexlib2.immutable.value.ImmutableStringEncodedValue
-import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction22x
 import org.w3c.dom.Element
 
 private const val ORIGINAL = "com.facebook.aura"
@@ -70,83 +68,21 @@ private fun identity(value: String?): String? =
     if (value in identityKeys) clonePackage + value!!.removePrefix(ORIGINAL) else null
 private fun Method.id() = name + "(" + parameterTypes.joinToString("") + ")" + returnType
 private fun requireInput(metadata: PackageMetadata) {
-    if (metadata.packageName != ORIGINAL || !(
-        metadata.versionName == "13.0.0.4.159" && metadata.versionCode == "1061801514" ||
-        metadata.versionName == "14.0.0.4.149" && metadata.versionCode == "1061901406" ||
-        metadata.versionName == "15.0.0.3.156" && metadata.versionCode == "1062001464" ||
-        metadata.versionName == "15.0.0.9.156" && metadata.versionCode == "1062001524" ||
-        metadata.versionName == "16.0.0.2.159" && metadata.versionCode == "1062101702" ||
-        metadata.versionName == "18.0.0.14.161" && metadata.versionCode == "1062301956" ||
-        metadata.versionName == "19.0.0.18.147" && metadata.versionCode == "1062401822" ||
-        metadata.versionName == "20.0.0.10.143" && metadata.versionCode == "1062501698" ||
-        metadata.versionName == "21.0.0.9.138" && metadata.versionCode == "1062601612"
-    )) {
-        throw PatchException("Requires a supported original Muse APK.")
+    if (metadata.packageName != ORIGINAL ||
+        metadata.versionName != "21.0.0.9.138" ||
+        metadata.versionCode != "1062601612") {
+        throw PatchException("Requires Muse 21.0.0.9.138 (1062601612).")
     }
 }
 private val museCompatibility = Compatibility(
     packageName = ORIGINAL, name = "Muse", apkFileType = ApkFileType.APK_REQUIRED,
     targets = listOf(
-        AppTarget(version = "13.0.0.4.159", versionCode = 1061801514, minSdk = 29),
-        AppTarget(version = "14.0.0.4.149", versionCode = 1061901406, minSdk = 29),
-        AppTarget(version = "15.0.0.3.156", versionCode = 1062001464, minSdk = 29),
-        AppTarget(version = "15.0.0.9.156", versionCode = 1062001524, minSdk = 29),
-        AppTarget(version = "16.0.0.2.159", versionCode = 1062101702, minSdk = 29),
-        AppTarget(version = "18.0.0.14.161", versionCode = 1062301956, minSdk = 29),
-        AppTarget(version = "19.0.0.18.147", versionCode = 1062401822, minSdk = 29),
-        AppTarget(version = "20.0.0.10.143", versionCode = 1062501698, minSdk = 29),
         AppTarget(version = "21.0.0.9.138", versionCode = 1062601612, minSdk = 29)
     )
 )
-private val longPressCompatibility21 = Compatibility(
-    packageName = ORIGINAL, name = "Muse", apkFileType = ApkFileType.APK_REQUIRED,
-    targets = listOf(AppTarget(version = "21.0.0.9.138", versionCode = 1062601612, minSdk = 29))
-)
-
-// Per-version behavior differences that fingerprints cannot express. New
-// versions fall through to the modern (18/19) behavior, so adding a target
-// only needs a requireInput/Compatibility entry unless behavior changes.
-private data class Behavior(
-    val serviceOnlyTrust: Boolean = false,
-    val atomicSetters: Boolean = true,
-    val providerContextExtra: Boolean = false,
-    val providerSelfExtra: Boolean = false,
-    val ownAppExtra: Boolean = false,
-    val gateVariant: String = "field",
-    val whatsappVariant: String = "modern",
-    val broadcastVariant: String = "receiver",
-    val jsonGroup: String = "jsonhooks19",
-    val expectedFields: Int = 5
-)
-private fun behaviorFor(versionName: String?) = when (versionName) {
-    "13.0.0.4.159" -> Behavior(providerSelfExtra = true, ownAppExtra = true,
-        jsonGroup = "jsonhooks", expectedFields = 3)
-    "14.0.0.4.149" -> Behavior(providerContextExtra = true,
-        gateVariant = "containsFallthrough", whatsappVariant = "legacy",
-        jsonGroup = "jsonhooks14", expectedFields = 3)
-    "15.0.0.3.156" -> Behavior(atomicSetters = false,
-        gateVariant = "containsTarget", whatsappVariant = "legacy",
-        jsonGroup = "jsonhooks15", expectedFields = 4)
-    "15.0.0.9.156" -> Behavior(atomicSetters = false,
-        gateVariant = "containsTarget", whatsappVariant = "legacy",
-        jsonGroup = "jsonhooks15_9", expectedFields = 4)
-    "16.0.0.2.159" -> Behavior(serviceOnlyTrust = true,
-        jsonGroup = "jsonhooks16", expectedFields = 4)
-    "18.0.0.14.161" -> Behavior(jsonGroup = "jsonhooks18")
-    "20.0.0.10.143" -> Behavior(jsonGroup = "jsonhooks20", expectedFields = 6)
-    // Muse 21 has no jsonhooks group: see applyJson21.
-    "21.0.0.9.138" -> Behavior(expectedFields = 0, broadcastVariant = "inlined")
-    else -> Behavior()
-}
 
 // Fingerprints: stable signatures, strings and framework references only.
 // Obfuscated class/method names are never declared.
-private object McDebugFingerprint : Fingerprint(
-    definingClass = "Lcom/facebook/aura/utils/HatchUtil;",
-    name = "isInternalSettingsEnabled",
-    returnType = "Z",
-    parameters = emptyList()
-)
 private object ServiceTrustFingerprint : Fingerprint(
     returnType = "Z",
     parameters = listOf("Landroid/content/Context;", "Ljava/lang/String;"),
@@ -198,12 +134,6 @@ private object AtomicTrustFingerprint : Fingerprint(
         classDef.fields.any { it.type == "Ljava/util/concurrent/atomic/AtomicBoolean;" }
     }
 )
-private object OwnAppCallerFingerprint : Fingerprint(
-    returnType = "V",
-    parameters = listOf("Landroid/content/Context;", "L", "L"),
-    isStatic = true,
-    custom = { method, classDef -> method.parameterTypes[2].toString() == classDef.type }
-)
 private object GateFingerprint : Fingerprint(
     returnType = "Ljava/util/ArrayList;",
     parameters = listOf(
@@ -223,49 +153,10 @@ private object GateFingerprint : Fingerprint(
         )
     )
 )
-private object WhatsAppFingerprint : Fingerprint(
-    name = "readWhatsAppAccount",
-    parameters = listOf("Landroid/content/Context;"),
-    strings = listOf("com.whatsapp")
-)
-private object JsonMenuItemFingerprint : Fingerprint(
-    definingClass = "Lcom/facebook/aura/settings/internal/mcdebug/AuraMCDebugScreenKt\$OptionsMenu\$1\$1\$1;",
-    name = "invoke",
-    returnType = "V",
-    parameters = listOf("Lcom/facebook/aura/vds/compose/contextmenu/AuraContextMenuItem;")
-)
-private object JsonMenuFingerprint : Fingerprint(
-    definingClass = "Lcom/facebook/aura/settings/internal/mcdebug/AuraMCDebugScreenKt\$OptionsMenu\$1\$2;",
-    name = "invoke",
-    returnType = "L",
-    parameters = listOf("L", "I")
-)
-private object HeaderButtonFingerprint : Fingerprint(
-    definingClass = "Lcom/facebook/aura/header/view/HatchHeaderLeadingButtonKt;",
-    name = "HatchHeaderLeadingButton",
-    returnType = "V",
-    parameters = listOf(
-        "Lcom/facebook/aura/header/view/HeaderLeadingButton;",
-        "Lkotlin/jvm/functions/Function0;",
-        "L", "Z", "L", "I", "I"
-    )
-)
-// v20 surface method: 15 params, composer scope is parameter 11.
-private object IconSurfaceFingerprint20 : Fingerprint(
-    definingClass = "Lcom/facebook/aura/vds/compose/button/AuraElevatedButtonKt;",
-    name = "AuraElevatedIconSurface-FPnaZWo",
-    returnType = "V",
-    parameters = listOf(
-        "L", "Ljava/lang/String;", "Lkotlin/jvm/functions/Function0;",
-        "L", "Z", "F",
-        "Lcom/facebook/aura/vds/compose/icons/AuraIconSize;",
-        "L", "L", "Z", "F", "L", "I", "I", "I"
-    )
-)
-// Muse 21 is heavily obfuscated: internal names are gone, so the v21
-// fingerprints below are structural (field sets, strings, signatures)
-// except where a version-pinned long-press target has no stable surface.
-private object McDebugFingerprint21 : Fingerprint(
+// Muse 21 is heavily obfuscated: internal names are gone, so these
+// fingerprints are structural (field sets, strings, signatures) except
+// where a version-pinned long-press target has no stable surface.
+private object McDebugFingerprint : Fingerprint(
     returnType = "Z",
     parameters = emptyList(),
     custom = { method, classDef ->
@@ -277,14 +168,14 @@ private object McDebugFingerprint21 : Fingerprint(
             refs[3].contains("(Ljava/lang/Object;LX/DDU;)Z")
     }
 )
-private object OwnAppCallerFingerprint21 : Fingerprint(
+private object OwnAppCallerFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf("Landroid/content/Context;", "L", "L"),
     isStatic = true,
     strings = listOf("Missing required Caller Domains "),
     custom = { method, classDef -> method.parameterTypes[2].toString() == classDef.type }
 )
-private object WhatsAppFingerprint21 : Fingerprint(
+private object WhatsAppFingerprint : Fingerprint(
     name = "invoke",
     returnType = "Ljava/lang/Object;",
     parameters = emptyList(),
@@ -292,7 +183,7 @@ private object WhatsAppFingerprint21 : Fingerprint(
         "content://com.whatsapp.accesslibraryprovider.credentials.FamilyAppsCredentialsProvider"
     )
 )
-private object JsonMenuFingerprint21 : Fingerprint(
+private object JsonMenuFingerprint : Fingerprint(
     name = "invoke",
     returnType = "Ljava/lang/Object;",
     parameters = listOf("Ljava/lang/Object;", "Ljava/lang/Object;"),
@@ -306,7 +197,7 @@ private object JsonMenuFingerprint21 : Fingerprint(
         )
     }
 )
-private object JsonMenuItemFingerprint21 : Fingerprint(
+private object JsonMenuItemFingerprint : Fingerprint(
     name = "invoke",
     returnType = "Ljava/lang/Object;",
     parameters = listOf("Ljava/lang/Object;"),
@@ -317,7 +208,7 @@ private object JsonMenuItemFingerprint21 : Fingerprint(
             (6..8).map { "A0$it" to "Ljava/lang/String;" }.toSet()
     }
 )
-private object HeaderButtonFingerprint21 : Fingerprint(
+private object HeaderButtonFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf("L", "L", "L", "Lkotlin/jvm/functions/Function0;", "I", "I", "Z"),
     custom = { method, _ ->
@@ -326,7 +217,7 @@ private object HeaderButtonFingerprint21 : Fingerprint(
             refs.any { it.startsWith("LX/0T5;->A03(LX/2qw;LX/2Uf;LX/2Uf;") }
     }
 )
-private object IconSurfaceFingerprint21 : Fingerprint(
+private object IconSurfaceFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf(
         "L", "L", "L", "L", "L", "L", "Ljava/lang/String;",
@@ -345,15 +236,7 @@ private object ApplicationFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf("Landroid/content/Context;")
 )
-private object ApplicationOnCreateFingerprint : Fingerprint(
-    definingClass = "Lcom/facebook/aura/app/AuraApplication;",
-    name = "onCreate",
-    returnType = "V",
-    parameters = emptyList()
-)
-
 private object Resolved {
-    lateinit var behavior: Behavior
     var mcDebug: Match? = null
     var serviceTrust: Match? = null
     var trustCheck: Match? = null
@@ -378,45 +261,32 @@ private fun ref(instruction: Any): String? =
 private val validateMuse = bytecodePatch {
     execute {
         requireInput(packageMetadata)
-        val behavior = behaviorFor(packageMetadata.versionName)
-        Resolved.behavior = behavior
-        val is21 = packageMetadata.versionName == "21.0.0.9.138"
-        Resolved.mcDebug = if (is21) McDebugFingerprint21.matchSingle()
-            else McDebugFingerprint.matchSingle()
+        Resolved.mcDebug = McDebugFingerprint.matchSingle()
         Resolved.serviceTrust = ServiceTrustFingerprint.matchSingle()
-        if (is21) {
-            Resolved.jsonMenuItem = JsonMenuItemFingerprint21.matchSingle()
-            Resolved.jsonMenu = JsonMenuFingerprint21.matchSingle()
-        } else {
-            JsonMenuItemFingerprint.matchSingle()
-            JsonMenuFingerprint.matchSingle()
-        }
-        if (!behavior.serviceOnlyTrust) {
-            Resolved.trustCheck = TrustCheckFingerprint.matchSingle()
-            Resolved.providerTrust = ProviderTrustFingerprint.matchSingle()
-            Resolved.broadcastA = BroadcastTrustAFingerprint.matchSingle()
-            Resolved.broadcastB = BroadcastTrustBFingerprint.matchSingle()
-            Resolved.atomicTrust = AtomicTrustFingerprint.matchSingle()
-            Resolved.ownAppCaller = if (is21) OwnAppCallerFingerprint21.matchSingle()
-                else OwnAppCallerFingerprint.matchSingle()
-            Resolved.gate = GateFingerprint.matchSingle()
-            Resolved.whatsApp = if (is21) WhatsAppFingerprint21.matchSingle()
-                else WhatsAppFingerprint.matchSingle()
-            Resolved.trustClassTypes = setOf(
-                Resolved.trustCheck!!.originalClassDef.type,
-                Resolved.serviceTrust!!.originalClassDef.type,
-                Resolved.providerTrust!!.originalClassDef.type,
-                Resolved.broadcastA!!.originalClassDef.type,
-                Resolved.broadcastB!!.originalClassDef.type,
-                Resolved.atomicTrust!!.originalClassDef.type,
-                Resolved.ownAppCaller!!.originalClassDef.type,
-                Resolved.gate!!.originalClassDef.type
-            )
-            println(
-                "Resolved trust targets: " +
-                    Resolved.trustClassTypes.sorted().joinToString(", ")
-            )
-        }
+        Resolved.jsonMenuItem = JsonMenuItemFingerprint.matchSingle()
+        Resolved.jsonMenu = JsonMenuFingerprint.matchSingle()
+        Resolved.trustCheck = TrustCheckFingerprint.matchSingle()
+        Resolved.providerTrust = ProviderTrustFingerprint.matchSingle()
+        Resolved.broadcastA = BroadcastTrustAFingerprint.matchSingle()
+        Resolved.broadcastB = BroadcastTrustBFingerprint.matchSingle()
+        Resolved.atomicTrust = AtomicTrustFingerprint.matchSingle()
+        Resolved.ownAppCaller = OwnAppCallerFingerprint.matchSingle()
+        Resolved.gate = GateFingerprint.matchSingle()
+        Resolved.whatsApp = WhatsAppFingerprint.matchSingle()
+        Resolved.trustClassTypes = setOf(
+            Resolved.trustCheck!!.originalClassDef.type,
+            Resolved.serviceTrust!!.originalClassDef.type,
+            Resolved.providerTrust!!.originalClassDef.type,
+            Resolved.broadcastA!!.originalClassDef.type,
+            Resolved.broadcastB!!.originalClassDef.type,
+            Resolved.atomicTrust!!.originalClassDef.type,
+            Resolved.ownAppCaller!!.originalClassDef.type,
+            Resolved.gate!!.originalClassDef.type
+        )
+        println(
+            "Resolved trust targets: " +
+                Resolved.trustClassTypes.sorted().joinToString(", ")
+        )
     }
 }
 
@@ -467,10 +337,8 @@ private val cloneResources = resourcePatch {
         }
         if (accountTypes != 1) throw PatchException("Expected one account-authenticator, got $accountTypes")
         var labels = 0
-        // Share-target label string moved: 0x7f120006 on 19 and earlier,
-        // 0x7f120001 on 20 and 21 ("Ask Muse" in both; ids shift between builds).
-        val labelId = if (packageMetadata.versionName in setOf("20.0.0.10.143", "21.0.0.9.138"))
-            0x7f120001L else 0x7f120006L
+        // Share-target label string ("Ask Muse") id on Muse 21.
+        val labelId = 0x7f120001L
         decode("res/values*/strings.xml").forEach { path ->
             document(path).use { doc ->
                 val strings = doc.getElementsByTagName("string")
@@ -531,32 +399,8 @@ val museClone = bytecodePatch(
                 }
             }
         }
-        val expectedFields = Resolved.behavior.expectedFields
-        if (fields != expectedFields || strings == 0) throw PatchException("Unexpected identity occurrences: $strings strings, $fields fields")
+        if (fields != 0 || strings == 0) throw PatchException("Unexpected identity occurrences: $strings strings, $fields fields")
         println("Changed $strings identity strings and $fields fields.")
-    }
-}
-
-private fun BytecodePatchContext.replaceBodies(group: String, allowNewMethods: Set<String> = emptySet()) {
-    val replacements = asset("$group.dex").buffered().use {
-        DexBackedDexFile.fromInputStream(Opcodes.forApi(33), it)
-    }
-    replacements.classes.forEach { c ->
-        val target = mutableClassDefBy(c.type)
-        c.methods.forEach { replacement ->
-            val old = target.methods.singleOrNull { it.id() == replacement.id() }
-            if (old == null) {
-                if ("${c.type}->${replacement.id()}" !in allowNewMethods) {
-                    throw PatchException("Expected existing method: ${c.type}->${replacement.id()}; unsupported build")
-                }
-                target.methods.add(replacement.toMutable())
-            } else {
-                val patched = ImmutableMethod(old.definingClass, old.name, old.parameters, old.returnType,
-                    old.accessFlags, old.annotations, old.hiddenApiRestrictions, replacement.implementation).toMutable()
-                target.methods.remove(old)
-                target.methods.add(patched)
-            }
-        }
     }
 }
 
@@ -584,34 +428,6 @@ private fun BytecodePatchContext.classMethod(match: Match, predicate: (Method) -
         ?: throw PatchException("Expected exactly one method in $type, got ${candidates.size}")
 }
 
-private fun BytecodePatchContext.wireMuse16JsonActions() {
-    val screen = method("Lcom/facebook/aura/settings/HatchSettingsScreenKt\$InternalSettingsSection\$1\$1\$1\$1;",
-        "invoke(LX/0pL;LX/4KG;I)V")
-    val implementation = screen.implementation ?: throw PatchException("Missing Internal Settings callback")
-    val callbackLoad = implementation.instructions.indices.single {
-        ref(implementation.instructions[it]) == "Lcom/facebook/aura/settings/HatchSettingsScreenKt\$InternalSettingsSection\$1\$1\$1\$1;->\$onInternalSettingsClick:Lkotlin/jvm/functions/Function0;"
-    }
-    val callbackPass = implementation.instructions.indices.single { index ->
-        index > callbackLoad && implementation.instructions[index].opcode == Opcode.MOVE_OBJECT_FROM16 &&
-            (implementation.instructions[index] as? TwoRegisterInstruction)?.let { it.registerA == 34 && it.registerB == 0 } == true
-    }
-    implementation.replaceInstruction(callbackPass, BuilderInstruction22x(Opcode.MOVE_OBJECT_FROM16, 34, 47))
-    val activityGetter = com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference(
-        "LX/005;", "A0I", listOf("LX/4KG;"), "Landroidx/activity/ComponentActivity;")
-    val actionType = "Lcom/facebook/aura/settings/internal/mcdebug/AuraMCDebugJsonBridge\$SettingsAction;"
-    val constructor = com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference(actionType, "<init>",
-        listOf("Landroid/content/Context;", "Lkotlin/jvm/functions/Function0;"), "V")
-    val injected = listOf(
-        com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction22x(Opcode.MOVE_OBJECT_FROM16, 49, 0),
-        com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction35c(Opcode.INVOKE_STATIC, 1, 1, 0, 0, 0, 0, activityGetter),
-        BuilderInstruction11x(Opcode.MOVE_RESULT_OBJECT, 48),
-        BuilderInstruction21c(Opcode.NEW_INSTANCE, 47,
-            com.android.tools.smali.dexlib2.immutable.reference.ImmutableTypeReference(actionType)),
-        com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction3rc(Opcode.INVOKE_DIRECT_RANGE, 47, 3, constructor)
-    )
-    injected.forEachIndexed { offset, instruction -> implementation.addInstruction(callbackLoad + 1 + offset, instruction) }
-}
-
 val museMcDebug = bytecodePatch(
     name = "Enable MC Debug",
     description = "Enable internal settings.",
@@ -634,30 +450,20 @@ val museCrashClipboard = bytecodePatch(
         val installRef = com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference(
             "Lluvztroy/muse/crash/CrashClipboard;", "install",
             listOf("Landroid/content/Context;"), "V")
-        val attach = ApplicationFingerprint.matchOrNull()
-        if (attach != null) {
-            val target = method(attach.originalClassDef.type, attach.originalMethod.id())
-            val contextRegister = target.implementation!!.registerCount - 1
-            target.implementation!!.addInstruction(0,
-                com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction3rc(
-                    Opcode.INVOKE_STATIC_RANGE, contextRegister, 1, installRef))
-            println("Crash clipboard installed in AuraApplication.attachBaseContext.")
-        } else {
-            val onCreate = ApplicationOnCreateFingerprint.matchSingle()
-            val target = method(onCreate.originalClassDef.type, onCreate.originalMethod.id())
-            val thisRegister = target.implementation!!.registerCount - 1
-            target.implementation!!.addInstruction(0,
-                com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction3rc(
-                    Opcode.INVOKE_STATIC_RANGE, thisRegister, 1, installRef))
-            println("Crash clipboard installed in AuraApplication.onCreate.")
-        }
+        val attach = ApplicationFingerprint.matchSingle()
+        val target = method(attach.originalClassDef.type, attach.originalMethod.id())
+        val contextRegister = target.implementation!!.registerCount - 1
+        target.implementation!!.addInstruction(0,
+            com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction3rc(
+                Opcode.INVOKE_STATIC_RANGE, contextRegister, 1, installRef))
+        println("Crash clipboard installed in AuraApplication.attachBaseContext.")
     }
 }
 
 private fun BytecodePatchContext.applyLongPress() {
     // Muse 21 header: LX/15k.A00(composer, modifier, enum, onClick, ...)
     // forwards onClick (v18) to the icon surface LX/0T5.A03 at one call site.
-    val header = HeaderButtonFingerprint21.matchSingle()
+    val header = HeaderButtonFingerprint.matchSingle()
     val headerMethod = method(header.originalClassDef.type, header.originalMethod.id())
     val headerImpl = headerMethod.implementation!!
     val surfaceCall = headerImpl.instructions.indices.singleOrNull { index ->
@@ -692,7 +498,7 @@ private fun BytecodePatchContext.applyLongPress() {
     // LX/2XM.A01(indication, role, modifier, interaction, label, onClick,
     // enabled). Swap that one call for maybeCombinedClickable, which
     // upgrades to combinedClickable only for the Side Panel callback.
-    val surface = IconSurfaceFingerprint21.matchSingle()
+    val surface = IconSurfaceFingerprint.matchSingle()
     val surfaceMethod = method(surface.originalClassDef.type, surface.originalMethod.id())
     val surfaceImpl = surfaceMethod.implementation!!
     val clickableCall = surfaceImpl.instructions.indices.singleOrNull { index ->
@@ -714,34 +520,31 @@ private fun BytecodePatchContext.applyLongPress() {
     println("Debug long-press added to the Side Panel menu; tap behavior remains delegated to the original callback.")
 }
 
-val museDebugLongPress21 = bytecodePatch(
+val museDebugLongPress = bytecodePatch(
     name = "Debug settings long-press",
     description = "Open Internal Settings by long-pressing the top-left menu button.",
     default = true
 ) {
-    compatibleWith(longPressCompatibility21)
+    compatibleWith(museCompatibility)
     dependsOn(museMcDebug)
-    extendWith("muse/longpress21.dex")
+    extendWith("muse/longpress.dex")
     execute { applyLongPress() }
 }
 
 // Muse 21 OptionsMenu: the menu builder and click handler are merged
 // lambdas (LX/0Ht / LX/17S in the stock build), so instead of replacing
 // whole bodies, hook the item array and the item id read and delegate to
-// JsonMenuHelper21 (jsonhelper21 group). Item ids 4/5 and titles match
-// the older jsonhooks groups.
-private fun BytecodePatchContext.applyJson21() {
-    // Muse 21 made FragmentActivity.onActivityResult final, so the older
-    // groups' added AuraMainActivity.onActivityResult override is a
-    // LinkageError on launch (bundle 1.3.4 crash). Hook the inherited
-    // method itself instead: Android dispatches the picker result here,
-    // the bridge ignores every request code except its own export/import
-    // codes, and the original FragmentActivity body still runs after it.
+// JsonMenuHelper (jsonhelper group). Item ids 4/5: export/import.
+private fun BytecodePatchContext.applyJson() {
+    // FragmentActivity.onActivityResult is final on Muse 21, so hook
+    // the inherited method itself: Android dispatches the picker result
+    // here, the bridge ignores every request code except its own
+    // export/import codes, and the original body still runs after it.
     method("Landroidx/fragment/app/FragmentActivity;",
         "onActivityResult(IILandroid/content/Intent;)V").addInstructions(0, """
         invoke-static {p0, p1, p2, p3}, Lcom/facebook/aura/settings/internal/mcdebug/AuraMCDebugJsonBridge;->onActivityResult(Landroid/app/Activity;IILandroid/content/Intent;)V
     """.trimIndent())
-    val helper = "Lcom/facebook/aura/settings/internal/mcdebug/JsonMenuHelper21;"
+    val helper = "Lcom/facebook/aura/settings/internal/mcdebug/JsonMenuHelper;"
     val builder = Resolved.jsonMenu!!
     val builderMethod = method(builder.originalClassDef.type, builder.originalMethod.id())
     val builderImpl = builderMethod.implementation!!
@@ -783,7 +586,10 @@ private fun BytecodePatchContext.applyJson21() {
         helper, "handleClick", listOf("I", "Ljava/lang/Object;"), "Ljava/lang/Object;")
     val unitField = com.android.tools.smali.dexlib2.immutable.reference.ImmutableFieldReference(
         "Lkotlin/Unit;", "INSTANCE", "Lkotlin/Unit;")
-    val thisRegister = clickImpl.registerCount - 1
+    // invoke(Object)Object: regs=15, ins=2, so p0/this is v13 and the
+    // menu item parameter p1 is v14. Reading A00 (the Context capture)
+    // from v14 was the bundle 1.3.5 VerifyError.
+    val thisRegister = clickImpl.registerCount - 2
     val insert = idRead + 1
     val done = clickImpl.newLabelForIndex(insert)
     clickImpl.addInstruction(insert, BuilderInstruction22c(
@@ -810,19 +616,8 @@ val museJsonFlags = bytecodePatch(
     compatibleWith(museCompatibility)
     dependsOn(museMcDebug)
     extendWith("muse/jsonbridge.dex")
-    extendWith("muse/jsonhelper21.dex")
-    execute {
-        // OptionsMenu bodies differ structurally between versions, not only
-        // by obfuscated names, so the per-version smali groups stay. The
-        // fingerprint check above replaces the old opcode-hash guard.
-        if (packageMetadata.versionName == "21.0.0.9.138") {
-            applyJson21()
-        } else {
-            replaceBodies(Resolved.behavior.jsonGroup,
-                setOf("Lcom/facebook/aura/main/AuraMainActivity;->onActivityResult(IILandroid/content/Intent;)V"))
-        }
-        if (packageMetadata.versionName == "16.0.0.2.159") wireMuse16JsonActions()
-    }
+    extendWith("muse/jsonhelper.dex")
+    execute { applyJson() }
 }
 
 private fun buildMuseLocalTrust() = bytecodePatch(
@@ -833,124 +628,73 @@ private fun buildMuseLocalTrust() = bytecodePatch(
     compatibleWith(museCompatibility)
     dependsOn(validateMuse)
     execute {
-        val behavior = Resolved.behavior
         transplantBody(Resolved.serviceTrust!!, "serviceTrust")
-        if (!behavior.serviceOnlyTrust) {
-            val trustCheck = Resolved.trustCheck!!
-            classMethod(trustCheck) {
-                it.parameterTypes.map { p -> p.toString() } == listOf("Landroid/content/Context;") &&
-                    it.returnType == "Z"
-            }.returnEarly(false)
-            trustCheck.method.returnEarly(true)
-            val trustStringCheck = classMethod(trustCheck) {
-                it.parameterTypes.map { p -> p.toString() } ==
-                    listOf("Landroid/content/Context;", "Ljava/lang/String;") && it.returnType == "Z"
-            }
-            trustStringCheck.returnEarly(true)
-
-            val provider = Resolved.providerTrust!!
-            transplantBody(provider, "providerTrust")
-            classMethod(provider) {
-                it.parameterTypes.size == 2 && it.parameterTypes[1].toString() == "Z" &&
-                    it.returnType == "Z"
-            }.returnEarly(true)
-            if (behavior.providerSelfExtra) {
-                classMethod(provider) {
-                    it.parameterTypes.map { p -> p.toString() } == listOf(
-                        "Landroid/content/Context;", provider.originalClassDef.type, "I"
-                    ) && it.returnType == "Z"
-                }.returnEarly(true)
-            }
-            if (behavior.providerContextExtra) {
-                classMethod(provider) {
-                    it.parameterTypes.map { p -> p.toString() } ==
-                        listOf("Landroid/content/Context;") && it.returnType == "Z"
-                }.returnEarly(true)
-            }
-
-            listOf(Resolved.broadcastA!!, Resolved.broadcastB!!).forEach { broadcast ->
-                broadcast.method.returnEarly(true)
-                if (behavior.broadcastVariant == "inlined") {
-                    // Muse 21 inlined the receiver sibling into
-                    // SecureBroadcastReceiverBase.onReceive, where the
-                    // trusted/same-key branches are already covered by the
-                    // provider and trust-check returnEarly patches above.
-                } else {
-                    classMethod(broadcast) {
-                        it.parameterTypes.map { p -> p.toString() } == listOf(
-                            "Landroid/content/BroadcastReceiver;",
-                            "Landroid/content/Context;",
-                            "Landroid/content/Intent;"
-                        ) && it.returnType == "Landroid/content/Intent;"
-                    }.addInstructions(0, "return-object p3")
-                }
-            }
-
-            val atomic = Resolved.atomicTrust!!
-            atomic.method.returnEarly(true)
-            if (behavior.atomicSetters) {
-                val atomicClass = mutableClassDefBy(atomic.originalClassDef.type)
-                val field = atomicClass.fields.single {
-                    it.type == "Ljava/util/concurrent/atomic/AtomicBoolean;"
-                }
-                atomicClass.methods.filter {
-                    it.parameterTypes.isEmpty() && it.returnType == "V" &&
-                        it.accessFlags and 0x2 != 0
-                }.forEach { setter ->
-                    setter.addInstructions(0, """
-                        iget-object v0, p0, ${atomic.originalClassDef.type}->${field.name}:Ljava/util/concurrent/atomic/AtomicBoolean;
-                        const/4 v1, 0x1
-                        invoke-virtual {v0, v1}, Ljava/util/concurrent/atomic/AtomicBoolean;->set(Z)V
-                        return-void
-                    """.trimIndent())
-                }
-            }
-
-            val ownApp = Resolved.ownAppCaller!!
-            ownApp.method.returnEarly()
-            if (behavior.ownAppExtra) {
-                classMethod(ownApp) {
-                    it.parameterTypes.map { p -> p.toString() } == listOf(
-                        "Landroid/content/Context;",
-                        "Landroid/content/Intent;",
-                        ownApp.originalClassDef.type
-                    ) && it.returnType == "V"
-                }.returnEarly()
-            }
-
-            applyGateSurgery(behavior)
-            applyOwnPackageSurgery(trustCheck, trustStringCheck)
-            applyWhatsAppSurgery(behavior)
+        val trustCheck = Resolved.trustCheck!!
+        classMethod(trustCheck) {
+            it.parameterTypes.map { p -> p.toString() } == listOf("Landroid/content/Context;") &&
+                it.returnType == "Z"
+        }.returnEarly(false)
+        trustCheck.method.returnEarly(true)
+        val trustStringCheck = classMethod(trustCheck) {
+            it.parameterTypes.map { p -> p.toString() } ==
+                listOf("Landroid/content/Context;", "Ljava/lang/String;") && it.returnType == "Z"
         }
+        trustStringCheck.returnEarly(true)
+
+        val provider = Resolved.providerTrust!!
+        transplantBody(provider, "providerTrust")
+        classMethod(provider) {
+            it.parameterTypes.size == 2 && it.parameterTypes[1].toString() == "Z" &&
+                it.returnType == "Z"
+        }.returnEarly(true)
+
+        // Muse 21 inlined the broadcast receiver sibling into
+        // SecureBroadcastReceiverBase.onReceive, where the trusted/same-key
+        // branches are already covered by the provider and trust-check
+        // returnEarly patches above.
+        listOf(Resolved.broadcastA!!, Resolved.broadcastB!!).forEach { broadcast ->
+            broadcast.method.returnEarly(true)
+        }
+
+        val atomic = Resolved.atomicTrust!!
+        atomic.method.returnEarly(true)
+        val atomicClass = mutableClassDefBy(atomic.originalClassDef.type)
+        val field = atomicClass.fields.single {
+            it.type == "Ljava/util/concurrent/atomic/AtomicBoolean;"
+        }
+        atomicClass.methods.filter {
+            it.parameterTypes.isEmpty() && it.returnType == "V" &&
+                it.accessFlags and 0x2 != 0
+        }.forEach { setter ->
+            setter.addInstructions(0, """
+                iget-object v0, p0, ${atomic.originalClassDef.type}->${field.name}:Ljava/util/concurrent/atomic/AtomicBoolean;
+                const/4 v1, 0x1
+                invoke-virtual {v0, v1}, Ljava/util/concurrent/atomic/AtomicBoolean;->set(Z)V
+                return-void
+            """.trimIndent())
+        }
+
+        Resolved.ownAppCaller!!.method.returnEarly()
+
+        applyGateSurgery()
+        applyOwnPackageSurgery(trustCheck, trustStringCheck)
+        applyWhatsAppSurgery()
         println("Local trust applied; server checks unchanged.")
     }
 }
 
-private fun BytecodePatchContext.applyGateSurgery(behavior: Behavior) {
+private fun BytecodePatchContext.applyGateSurgery() {
     val gate = Resolved.gate!!.method
     val impl = gate.implementation!!
-    if (behavior.gateVariant == "field") {
-        val fieldRead = impl.instructions.indices.singleOrNull { index ->
-            val instruction = impl.instructions[index]
-            (instruction.opcode == Opcode.IGET_OBJECT || instruction.opcode == Opcode.SGET_OBJECT) &&
-                ref(instruction)?.endsWith(":Ljava/lang/String;") == true &&
-                impl.instructions.getOrNull(index + 1)?.opcode == Opcode.IF_EQZ
-        } ?: throw PatchException("Gate precheck field read changed; unsupported build")
-        val branch = impl.instructions[fieldRead + 1] as? BuilderInstruction21t
-            ?: throw PatchException("Gate precheck branch changed")
-        impl.replaceInstruction(fieldRead + 1, BuilderInstruction30t(Opcode.GOTO_32, branch.target))
-    } else {
-        val containsKey = impl.instructions.indices.single {
-            ref(impl.instructions[it]) == "Landroid/os/BaseBundle;->containsKey(Ljava/lang/String;)Z"
-        }
-        val gateIndex = containsKey + 3
-        val branch = impl.instructions[gateIndex] as? BuilderInstruction22t
-            ?: throw PatchException("Gate permission preflight branch changed")
-        if (branch.opcode != Opcode.IF_NE) throw PatchException("Gate permission branch is not IF_NE")
-        val target = if (behavior.gateVariant == "containsFallthrough")
-            impl.newLabelForIndex(gateIndex + 1) else branch.target
-        impl.replaceInstruction(gateIndex, BuilderInstruction30t(Opcode.GOTO_32, target))
-    }
+    val fieldRead = impl.instructions.indices.singleOrNull { index ->
+        val instruction = impl.instructions[index]
+        (instruction.opcode == Opcode.IGET_OBJECT || instruction.opcode == Opcode.SGET_OBJECT) &&
+            ref(instruction)?.endsWith(":Ljava/lang/String;") == true &&
+            impl.instructions.getOrNull(index + 1)?.opcode == Opcode.IF_EQZ
+    } ?: throw PatchException("Gate precheck field read changed; unsupported build")
+    val branch = impl.instructions[fieldRead + 1] as? BuilderInstruction21t
+        ?: throw PatchException("Gate precheck branch changed")
+    impl.replaceInstruction(fieldRead + 1, BuilderInstruction30t(Opcode.GOTO_32, branch.target))
 }
 
 private fun BytecodePatchContext.applyOwnPackageSurgery(trustCheck: Match, trustStringCheck: MutableMethod) {
@@ -987,7 +731,7 @@ private fun BytecodePatchContext.applyOwnPackageSurgery(trustCheck: Match, trust
     impl.removeInstruction(candidate.callIndex)
 }
 
-private fun BytecodePatchContext.applyWhatsAppSurgery(behavior: Behavior) {
+private fun BytecodePatchContext.applyWhatsAppSurgery() {
     val wa = Resolved.whatsApp!!.method
     val impl = wa.implementation!!
     val owner = impl.instructions.indices.single {
@@ -997,16 +741,5 @@ private fun BytecodePatchContext.applyWhatsAppSurgery(behavior: Behavior) {
         ref(impl.instructions[it]) == "Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;"
     }
     if (query <= owner) throw PatchException("WhatsApp query moved before provider check")
-    if (behavior.whatsappVariant == "legacy") {
-        val equalsCall = impl.instructions.indices.firstOrNull {
-            it > owner && ref(impl.instructions[it]) == "Ljava/lang/String;->equals(Ljava/lang/Object;)Z"
-        } ?: throw PatchException("WhatsApp provider package comparison changed")
-        val branchIndex = equalsCall + 2
-        val branch = impl.instructions[branchIndex] as? BuilderInstruction21t
-            ?: throw PatchException("WhatsApp provider check branch changed")
-        if (branch.opcode != Opcode.IF_EQZ) throw PatchException("WhatsApp provider check is not IF_EQZ")
-        impl.replaceInstruction(branchIndex, BuilderInstruction30t(Opcode.GOTO_32, impl.newLabelForIndex(query)))
-    } else {
-        impl.replaceInstruction(owner, BuilderInstruction30t(Opcode.GOTO_32, impl.newLabelForIndex(query)))
-    }
+    impl.replaceInstruction(owner, BuilderInstruction30t(Opcode.GOTO_32, impl.newLabelForIndex(query)))
 }

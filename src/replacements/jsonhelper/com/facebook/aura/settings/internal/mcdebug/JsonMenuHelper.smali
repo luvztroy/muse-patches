@@ -1,7 +1,6 @@
-# Muse 21 (21.0.0.9.138) MC Debug menu helper. Only called from the
-# surgically patched LX/0Ht builder / LX/17S click handler on Muse 21;
-# the class itself extends Object so merging it on older versions is inert.
-.class public final Lcom/facebook/aura/settings/internal/mcdebug/JsonMenuHelper21;
+# Muse 21 MC Debug menu helper. Only called from the
+# surgically patched LX/0Ht builder / LX/17S click handler.
+.class public final Lcom/facebook/aura/settings/internal/mcdebug/JsonMenuHelper;
 .super Ljava/lang/Object;
 .source ""
 .method private constructor <init>()V
@@ -40,13 +39,13 @@
     invoke-static {p0, v3, v2, v3, v0}, Ljava/lang/System;->arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V
     const/4 v3, 0x4
     const-string v4, "Export modified flags"
-    invoke-static {v3, v4}, Lcom/facebook/aura/settings/internal/mcdebug/JsonMenuHelper21;->makeItem(ILjava/lang/String;)LX/0Ql;
+    invoke-static {v3, v4}, Lcom/facebook/aura/settings/internal/mcdebug/JsonMenuHelper;->makeItem(ILjava/lang/String;)LX/0Ql;
     move-result-object v3
     aput-object v3, v2, v0
     add-int/lit8 v0, v0, 0x1
     const/4 v3, 0x5
     const-string v4, "Import flags"
-    invoke-static {v3, v4}, Lcom/facebook/aura/settings/internal/mcdebug/JsonMenuHelper21;->makeItem(ILjava/lang/String;)LX/0Ql;
+    invoke-static {v3, v4}, Lcom/facebook/aura/settings/internal/mcdebug/JsonMenuHelper;->makeItem(ILjava/lang/String;)LX/0Ql;
     move-result-object v3
     aput-object v3, v2, v0
     return-object v2
