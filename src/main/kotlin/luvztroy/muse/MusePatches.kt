@@ -1086,3 +1086,191 @@ val museSharePicker = bytecodePatch(
         applySharePicker()
     }
 }
+
+// Disable telemetry: stop every automatic reporting path at its upload
+// choke point, leaving local logging, Mobile Config fetch, push and
+// user-initiated bug reports untouched. Verified against 21.0.0.30.138:
+// Falco analytics upload, legacy analytics uploaders and their alarm/job
+// services, ACRA crash-report sender, QuickPerformanceLogger, device
+// identifier and advertising ID reporters, attribution events/compliance
+// and the install referrer logger.
+private fun BytecodePatchContext.namedMethod(
+    type: String, name: String, parameters: List<String>? = null
+): MutableMethod {
+    val candidates = mutableClassDefBy(type).methods.filter {
+        it.name == name &&
+            (parameters == null || it.parameterTypes.map { p -> p.toString() } == parameters)
+    }
+    return candidates.singleOrNull()
+        ?: throw PatchException("Disable telemetry: expected one $type->$name, got ${candidates.size}")
+}
+
+private fun MutableMethod.returnUnit() {
+    addInstructions(0, """
+        sget-object v0, Lkotlin/Unit;->INSTANCE:Lkotlin/Unit;
+        return-object v0
+    """.trimIndent())
+}
+
+private fun Method.strings(): List<String> =
+    implementation?.instructions?.mapNotNull {
+        ((it as? ReferenceInstruction)?.reference as? StringReference)?.string
+    } ?: emptyList()
+
+val museDisableTelemetry = bytecodePatch(
+    name = "Disable telemetry",
+    description = "Stops analytics, crash and performance reporting, " +
+        "attribution and device identifier collection.",
+    default = true
+) {
+    compatibleWith(museCompatibility)
+    execute {
+        requireInput(packageMetadata)
+        var points = 0
+
+        // Falco (OneFabric) analytics: report a successful empty upload so
+        // the native scheduler clears its queue instead of retrying.
+        namedMethod(
+            "Lcom/facebook/falco/sampling/FFSamplingBridgeJava;", "doUpload",
+            listOf("Ljava/nio/ByteBuffer;", "Z", "Z")
+        ).addInstructions(0, """
+            const/4 v0, 0x1
+            new-instance v1, Ljava/io/ByteArrayInputStream;
+            const/4 v2, 0x0
+            new-array v2, v2, [B
+            invoke-direct {v1, v2}, Ljava/io/ByteArrayInputStream;-><init>([B)V
+            move/from16 v3, p1
+            invoke-static {v0, v1, v3}, Lcom/facebook/falco/sampling/FFSamplingBridgeJava;->onUploadComplete(ZLjava/io/InputStream;Z)V
+            return-void
+        """.trimIndent()); points++
+
+        // Legacy analytics uploaders (graph /logging_client_events).
+        for (type in listOf(
+            "Lcom/facebook/aura/analytics/impl/MetaAnalyticsUploader;",
+            "Lcom/facebook/analytics2/logger/legacy/uploader/PrivacyControlledUploader;"
+        )) {
+            namedMethod(type, "B2U").returnEarly(); points++
+        }
+
+        // Upload services and retry receivers: never start, never retry.
+        for (type in listOf(
+            "Lcom/facebook/analytics2/logger/GooglePlayUploadService;",
+            "Lcom/facebook/analytics2/logger/legacy/uploader/AlarmBasedUploadService;",
+            "Lcom/facebook/analytics2/logger/legacy/uploader/LollipopUploadService;",
+            "Lcom/facebook/analytics2/logger/service/LollipopUploadSafeService;"
+        )) {
+            namedMethod(type, "onStartCommand").returnEarly(2); points++
+            mutableClassDefBy(type).methods.filter { it.name == "onStartJob" }
+                .forEach { it.returnEarly(false); points++ }
+        }
+        namedMethod(
+            "Lcom/facebook/analytics2/fabric/onefabric/FFAlarmUploadJobService;",
+            "onStartJob"
+        ).returnEarly(false); points++
+        namedMethod(
+            "Lcom/facebook/analytics2/logger/legacy/uploader/HighPriUploadRetryReceiver;",
+            "onReceive"
+        ).returnEarly(); points++
+        namedMethod(
+            "Lcom/facebook/analytics2/fabric/onefabric/OneFabricUploadAlarmReceiver;",
+            "A01"
+        ).returnEarly(); points++
+
+        // ACRA crash-report sender: the Av4 implementation whose strings
+        // carry "Attachment missing" without "cannot send" (the other Av4
+        // is the user-initiated bug report sender, kept). Returning true
+        // marks the report sent, so it is dropped instead of retried.
+        val crashSenders = mutableListOf<Pair<String, String>>()
+        classDefForEach { cls ->
+            cls.methods.forEach { m ->
+                if (m.name == "Av4" && m.returnType == "Z") {
+                    val strings = m.strings()
+                    if ("Attachment missing: %s %s" in strings &&
+                        strings.none { "cannot send" in it }) {
+                        crashSenders += cls.type to m.id()
+                    }
+                }
+            }
+        }
+        val crashSender = crashSenders.singleOrNull()
+            ?: throw PatchException("Disable telemetry: crash sender not unique: $crashSenders")
+        method(crashSender.first, crashSender.second).returnEarly(true); points++
+
+        // QuickPerformanceLogger: install the stock no-op logger instead
+        // of the real one, so every marker call stays valid and records
+        // nothing.
+        val qplType = "Lcom/facebook/quicklog/QuickPerformanceLoggerProvider;"
+        val qplFields = mutableClassDefBy(qplType).fields.filter {
+            it.accessFlags and 0x8 != 0
+        }
+        val noopField = qplFields.singleOrNull {
+            it.type != "Ljava/util/concurrent/locks/ReentrantLock;" &&
+                it.type != "Lcom/facebook/quicklog/QuickPerformanceLogger;"
+        } ?: throw PatchException("Disable telemetry: QPL no-op field not found: $qplFields")
+        val instanceField = qplFields.singleOrNull {
+            it.type == "Lcom/facebook/quicklog/QuickPerformanceLogger;"
+        } ?: throw PatchException("Disable telemetry: QPL instance field not found")
+        namedMethod(
+            qplType, "maybeSetQplInstance",
+            listOf("Lcom/facebook/quicklog/QuickPerformanceLoggerProvider\$QplFactory;", "Z")
+        ).addInstructions(0, """
+            sget-object v0, $qplType->${noopField.name}:${noopField.type}
+            sput-object v0, $qplType->${instanceField.name}:${instanceField.type}
+            return-object v0
+        """.trimIndent()); points++
+
+        // Device identifiers (FDID, advertising ID) and preloads ad ID.
+        namedMethod(
+            "Lcom/facebook/aura/attribution/HatchDeviceIdentifiersReporter;", "A02"
+        ).returnUnit(); points++
+        namedMethod(
+            "Lcom/facebook/aura/preloads/HatchPreloadsAdvertisingIdReporter;", "A00"
+        ).returnUnit(); points++
+
+        // Attribution events/compliance and install referrer. The
+        // attribution coroutines live in merged classes shared with
+        // credentials, shopping, survey and gateway code, so guard on the
+        // attribution-only field type instead of no-opping the whole
+        // method. Version-pinned obfuscated names, verified by the
+        // endpoint strings before patching.
+        var attribution = 0
+        var referrer = 0
+        classDefForEach { cls ->
+            cls.methods.forEach { m ->
+                val strings = m.strings()
+                if (m.name == "invokeSuspend" &&
+                    ("/hatch/attribution/report_events" in strings ||
+                        "/hatch/attribution/compliance_action" in strings)) {
+                    val guard = when {
+                        "/hatch/attribution/report_events" in strings ->
+                            "iget-object v0, p0, ${cls.type}->A05:Ljava/lang/Object;\n" +
+                            "instance-of v0, v0, " +
+                            "Lcom/facebook/aura/attribution/ReportAttributionEventsRequestJson;"
+                        else ->
+                            "iget-object v0, p0, ${cls.type}->A02:Ljava/lang/Object;\n" +
+                            "instance-of v0, v0, LX/5yu;"
+                    }
+                    method(cls.type, m.id()).addInstructions(0, """
+                        $guard
+                        if-eqz v0, :telemetry_continue
+                        sget-object v0, Lkotlin/Unit;->INSTANCE:Lkotlin/Unit;
+                        return-object v0
+                        :telemetry_continue
+                        nop
+                    """.trimIndent())
+                    attribution++
+                }
+                if (m.name == "run" && "HatchInstallReferrerLogger" in strings) {
+                    method(cls.type, m.id()).returnEarly()
+                    referrer++
+                }
+            }
+        }
+        if (attribution != 2 || referrer != 2) throw PatchException(
+            "Disable telemetry: attribution=$attribution referrer=$referrer, expected 2/2")
+        points += attribution + referrer
+
+        println("Disable telemetry installed: $points choke points, " +
+            "crash sender ${crashSender.first}")
+    }
+}

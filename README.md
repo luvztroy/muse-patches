@@ -32,6 +32,7 @@ You can also download the `.mpp` bundle from [Releases](https://github.com/luvzt
 | Patch | Description |
 |---|---|
 | Copy crash log | Copies the crash log to the clipboard when the app crashes. |
+| Disable telemetry | Stops analytics, crash and performance reporting, attribution and device identifier collection. |
 | Enable MC Debug | Enable internal settings. |
 | Import/export overrides | Copy the app's mc_overrides.json file in and out. |
 | Local trust | Relax local caller checks. Reduces caller protection. |
@@ -45,7 +46,7 @@ All patches are enabled by default.
 
 | App | Package | Version | Bundle |
 |---|---|---|---|
-| Muse | `com.facebook.aura` | 21.0.0.30.138 | 1.3.13 |
+| Muse | `com.facebook.aura` | 21.0.0.30.138 | 1.4.0 |
 
 ## Notes
 
@@ -61,7 +62,7 @@ All patches are enabled by default.
 ./build.sh
 ```
 
-The bundle is written to `build/libs/muse-patches-1.3.13.mpp`. Set `AUDIT_APK_21=/path/to/muse.apk` to also verify every patch reference resolves in that APK before building.
+The bundle is written to `build/libs/muse-patches-1.4.0.mpp`. Set `AUDIT_APK_21=/path/to/muse.apk` to also verify every patch reference resolves in that APK before building.
 
 ## Support development
 

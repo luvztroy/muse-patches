@@ -1,7 +1,7 @@
 {
   "created_at": "2027-01-02T16:01:47",
   "description": "Clone, MC Debug, sticky sidebar sections, share to side chat, Mobile Config import/export, local trust and crash log copy. All enabled by default.",
-  "download_url": "https://raw.githubusercontent.com/luvztroy/muse-patches/main/dist/muse-patches-1.3.13.mpp",
+  "download_url": "https://raw.githubusercontent.com/luvztroy/muse-patches/main/dist/muse-patches-1.4.0.mpp",
   "signature_download_url": "",
-  "version": "1.3.13"
+  "version": "1.4.0"
 }
