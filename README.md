@@ -5,7 +5,7 @@
 <h1 align="center">Muse Patches</h1>
 
 <p align="center">
-  Morphe patches for Muse: side-by-side clone, MC Debug, sticky sidebar sections, MobileConfig JSON import/export, local trust and crash log copy.
+  Morphe patches for Muse: clone, MC Debug, sticky sidebar sections, share to side chat, MobileConfig JSON import/export, local trust and crash log copy.
 </p>
 
 <p align="center">
@@ -33,9 +33,10 @@ You can also download the `.mpp` bundle from [Releases](https://github.com/luvzt
 |---|---|
 | Copy crash log | Copies the crash log to the clipboard when the app crashes. |
 | Enable MC Debug | Enable internal settings. |
-| Import/export Mobile Config overrides | Copy the app's mc_overrides.json file in and out. |
+| Import/export overrides | Copy the app's mc_overrides.json file in and out. |
 | Local trust | Relax local caller checks. Reduces caller protection. |
-| Side-by-side clone | Change package and app name; fix standalone install. |
+| Clone | Change package and app name; fix standalone install. |
+| Share to side chat | Choose main chat, a new side chat or an existing side chat when sharing into Muse. |
 | Sticky sections | Sidebar sections stay expanded or collapsed until you change them, even after restarting the app. |
 
 All patches are enabled by default.
@@ -44,10 +45,11 @@ All patches are enabled by default.
 
 | App | Package | Version | Bundle |
 |---|---|---|---|
-| Muse | `com.facebook.aura` | 21.0.0.30.138 | 1.3.12 |
+| Muse | `com.facebook.aura` | 21.0.0.30.138 | 1.3.13 |
 
 ## Notes
 
+- Sharing into Muse shows a Send to sheet with a preview of the shared content. Pick main chat, a new side chat or an existing side chat, and the content is staged in that chat's composer.
 - Sidebar sections (TABS, MORE, SIDE CHATS) remember whether you expanded or collapsed them, across drawer reopen and app restart.
 - MobileConfig overrides can be imported and exported as JSON from the MC Debug menu. Restart the app after importing.
 - Local trust relaxes local caller checks so the clone works standalone. This reduces caller protection, so only use it if you understand the trade-off.
@@ -59,7 +61,16 @@ All patches are enabled by default.
 ./build.sh
 ```
 
-The bundle is written to `build/libs/muse-patches-1.3.12.mpp`. Set `AUDIT_APK_21=/path/to/muse.apk` to also verify every patch reference resolves in that APK before building.
+The bundle is written to `build/libs/muse-patches-1.3.13.mpp`. Set `AUDIT_APK_21=/path/to/muse.apk` to also verify every patch reference resolves in that APK before building.
+
+## Support development
+
+Muse Patches is free and open source. If it helps you, consider supporting development:
+
+<p>
+  <a href="https://buymeacoffee.com/luvztroy"><img src="assets/supportCoffee.svg" height="42" alt="Buy Me a Coffee"></a>
+  <a href="https://kulhad.co/luvztroy"><img src="assets/supportUpi.svg" height="42" alt="UPI (India)"></a>
+</p>
 
 ## License
 

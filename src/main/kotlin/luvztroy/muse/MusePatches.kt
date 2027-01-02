@@ -24,6 +24,7 @@ import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction21c
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction31c
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction21t
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction22c
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction35c
 import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
@@ -340,7 +341,7 @@ private val cloneResources = resourcePatch {
 val museLocalTrust = buildMuseLocalTrust()
 
 val museClone = bytecodePatch(
-    name = "Side-by-side clone",
+    name = "Clone",
     description = "Change package and app name; fix standalone install.",
     default = true
 ) {
@@ -648,7 +649,7 @@ private fun BytecodePatchContext.applyJson() {
 }
 
 val museJsonFlags = bytecodePatch(
-    name = "Import/export Mobile Config overrides",
+    name = "Import/export overrides",
     description = "Copy the app's mc_overrides.json file in and out.",
     default = true
 ) {
@@ -796,4 +797,292 @@ private fun BytecodePatchContext.applyWhatsAppSurgery() {
     }
     if (query <= owner) throw PatchException("WhatsApp query moved before provider check")
     impl.replaceInstruction(owner, BuilderInstruction30t(Opcode.GOTO_32, impl.newLabelForIndex(query)))
+}
+
+// Test-only share-to-side-chat picker. The share handler stages the
+// content as stock but the trigger is replaced with a pending state,
+// so nothing is consumed until the user picks a destination in the
+// native Muse bottom sheet shown from the main conversation screen.
+// Side chat names come from the app's own HatchThreadsRepository
+// server call in the extension; no sidebar snapshot is captured.
+// Obfuscated sheet/API names are pinned to 21.0.0.30.138 and verified
+// below, failing loudly on any other build; the routing sites are
+// resolved structurally and must be unique.
+private fun BytecodePatchContext.applySharePicker() {
+    val picker = "Lluvztroy/muse/share/SharePicker;"
+    val vm = "Lcom/facebook/aura/conversation/viewmodel/HatchConversationViewModel;"
+
+    // Pinned member verification (loud failure).
+    val byType = mutableMapOf<String, com.android.tools.smali.dexlib2.iface.ClassDef>()
+    classDefForEach { byType[it.type] = it }
+    fun requireMethod(type: String, id: String) {
+        val cls = byType[type] ?: throw PatchException("Share picker: missing class $type")
+        if (cls.methods.none { it.id() == id }) {
+            throw PatchException("Share picker: missing $type->$id")
+        }
+    }
+    fun requireField(type: String, name: String, fieldType: String) {
+        val cls = byType[type] ?: throw PatchException("Share picker: missing class $type")
+        if (cls.fields.none { it.name == name && it.type == fieldType }) {
+            throw PatchException("Share picker: missing $type->$name:$fieldType")
+        }
+    }
+    requireMethod("LX/0S6;", "A00(LX/2oC;LX/3FH;LX/4OW;LX/0SH;" +
+        "Lcom/facebook/aura/vds/compose/bottomsheet/state/AuraSheetState;" +
+        "LX/0SL;LX/0ct;Lkotlin/jvm/functions/Function0;LX/8Jg;LX/8Jh;LX/8Jh;IIIZZZ)V")
+    requireMethod("LX/16m;", "A00(LX/3FH;Lkotlin/jvm/functions/Function1;IIZ)" +
+        "Lcom/facebook/aura/vds/compose/bottomsheet/state/AuraSheetState;")
+    requireMethod("LX/0Qo;", "A01(LX/3FH;LX/4OW;LX/0Qm;" +
+        "Lkotlin/jvm/functions/Function0;LX/8Jg;IIZ)V")
+    requireMethod("LX/0Qm;", "<init>(ILjava/lang/String;Ljava/lang/String;" +
+        "LX/30p;LX/CU0;LX/30p;ZZZZZLX/4OW;IILX/30p;Ljava/lang/String;)V")
+    requireMethod("LX/76F;", "<init>(I)V")
+    // Stock painter factory for the Main chat / New side chat row
+    // icons (aura_tab_chat_outline_24 / compose_wght400_outline_24).
+    requireMethod("LX/4XA;", "A00(LX/3FH;II)LX/30p;")
+    requireMethod("LX/3FH;", "Azm(I)V")
+    requireMethod("LX/001;", "A1I(Ljava/lang/Object;)V")
+    requireMethod("LX/C0a;", "A00()LX/4n8;")
+    requireMethod("Landroidx/compose/runtime/ParcelableSnapshotMutableState;",
+        "<init>(LX/Bfb;Ljava/lang/Object;)V")
+    requireMethod("Landroidx/compose/runtime/MutableState;", "getValue()Ljava/lang/Object;")
+    requireMethod("Landroidx/compose/runtime/MutableState;", "Ay5(Ljava/lang/Object;)V")
+    requireField("LX/09Z;", "A00", "LX/09Z;")
+    // Native sheet title config ("Send to" + subtitle, no header
+    // action), shape from LX/0yW A05.
+    requireMethod("LX/0SH;", "<init>(Ljava/lang/String;Ljava/lang/String;" +
+        "LX/0SI;LX/0SI;LX/0SI;LX/0NI;LX/0SJ;II)V")
+    requireField("LX/0NI;", "A02", "LX/0NI;")
+    // Stock padding helper for the preview card horizontal inset
+    // (LX/18l A0E is sizeIn, not padding; LX/3IM A06 is
+    // padding(start, top, end, bottom), non-negative only).
+    // Card-row left alignment uses Modifier.offset(x = -34dp)
+    // via LX/3S5 A01 (rtlAware OffsetModifierElement) instead:
+    // negative padding crashes in LX/3IO init (test8).
+    requireMethod("LX/3IM;", "A06(LX/4OW;FFFF)LX/4OW;")
+    requireMethod("LX/3S5;", "A01(LX/4OW;FF)LX/4OW;")
+    // Scrollable side chat card capped at 90% of the screen:
+    // rememberScrollState, verticalScroll, heightIn and Muse's
+    // screenHeightDp helper, shapes from stock caller LX/0Jx.
+    requireMethod("LX/2oO;", "A00(LX/3FH;III)LX/2oC;")
+    requireMethod("LX/2oO;", "A02(LX/2oC;LX/4OW;Z)LX/4OW;")
+    requireMethod("LX/18l;", "A0A(LX/4OW;FF)LX/4OW;")
+    requireMethod("LX/1L6;", "A00(LX/3FH;)F")
+    requireField("LX/4OW;", "A00", "LX/4Ob;")
+    requireField("LX/1J8;", "A03", "Ljava/lang/String;")
+    requireField("LX/1J8;", "A07", "Ljava/util/List;")
+    requireField("LX/1J8;", "A09", "Ljava/util/List;")
+    // HatchSection, the native Settings grouped-rows card, plus its
+    // row builder and the ColumnScope singleton stock callers pass.
+    requireMethod("LX/0EZ;", "A03(LX/0Kh;LX/3FH;" +
+        "Lkotlin/jvm/functions/Function1;I)V")
+    requireMethod("LX/0EZ;", "A01(LX/0Kh;LX/3FH;LX/4OW;" +
+        "Lkotlin/jvm/functions/Function1;LX/8Jg;IIJZ)V")
+    requireMethod("LX/0Ea;", "A01(LX/0Ea;Ljava/lang/Object;I)V")
+    requireField("LX/3vZ;", "A00", "LX/3vZ;")
+    requireMethod("Lcom/facebook/aura/conversation/repo/HatchThreadsRepository;",
+        "A00(LX/6Ba;)Lcom/facebook/aura/conversation/repo/HatchThreadsRepository;")
+    requireMethod("Lcom/facebook/aura/conversation/repo/HatchThreadsRepository;",
+        "A09(LX/0jf;LX/2XT;)Ljava/lang/Object;")
+    requireMethod("Lcom/facebook/aura/conversation/repo/HatchThreadsRepository;",
+        "A0A(LX/0jf;LX/2XT;)Ljava/lang/Object;")
+    requireField("Lcom/facebook/aura/conversation/repo/HatchThreadsRepository;",
+        "A00", "Ljava/lang/String;")
+    requireField("Lcom/facebook/aura/conversation/repo/HatchThreadsRepository;",
+        "A08", "LX/AjQ;")
+    requireMethod("Lcom/facebook/aura/auth/session/AuraSessionManagerImpl;", "A03()LX/6Ba;")
+    requireMethod("LX/1J8;", "A01()V")
+    requireField("LX/1J8;", "A0E", "Z")
+    requireField(vm, "A0c", "Ljava/lang/String;")
+    requireField(vm, "A0H", "Landroid/content/Context;")
+    requireMethod("LX/2wY;", "A01()LX/DHY;")
+    listOf("LX/0jf;", "LX/2XT;", "LX/11W;", "LX/8Jh;").forEach {
+        if (it !in byType) throw PatchException("Share picker: missing class $it")
+    }
+
+    fun instructionsOf(type: String, methodId: String) =
+        method(type, methodId).implementation!!.instructions.toList()
+
+    // 1. Share intercept: the trigger call immediately before the
+    // stock SHARE action string in the share handler.
+    val shareType = "Lcom/facebook/aura/share/AuraShareIntentHandlerActivity;"
+    val shareMethod = method(shareType, "A00()V")
+    val shareImpl = shareMethod.implementation!!
+    val shareSites = shareImpl.instructions.indices.filter { index ->
+        ref(shareImpl.instructions[index]) == "LX/1J8;->A01()V" &&
+            ((shareImpl.instructions.getOrNull(index + 1) as? ReferenceInstruction)
+                ?.reference as? StringReference)?.string == "com.facebook.aura.action.SHARE"
+    }
+    if (shareSites.size != 1) throw PatchException(
+        "Share picker: intercept site not unique: $shareSites")
+    val beginRef = com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference(
+        picker, "beginPending", emptyList<String>(), "V")
+    shareImpl.replaceInstruction(shareSites.single(),
+        BuilderInstruction35c(Opcode.INVOKE_STATIC, 0, 0, 0, 0, 0, 0, beginRef))
+
+    // 2. Consumer gate A: iget-boolean isPrimary / if-eqz directly
+    // before the staged prompt read. Insert shouldConsume there.
+    data class Gate(val type: String, val methodId: String, val index: Int,
+                    val primaryField: String, val captureField: String,
+                    val clearIndex: Int)
+    val gates = mutableListOf<Gate>()
+    classDefForEach { cls ->
+        cls.methods.forEach { m ->
+            val instructions = m.implementation?.instructions?.toList() ?: return@forEach
+            instructions.indices.forEach { index ->
+                val primaryRef = ref(instructions[index]) ?: return@forEach
+                if (instructions[index].opcode != Opcode.IGET_BOOLEAN) return@forEach
+                if (!primaryRef.startsWith("${cls.type}->") ||
+                    !primaryRef.endsWith(":Z")) return@forEach
+                if (instructions.getOrNull(index + 1)?.opcode != Opcode.IF_EQZ) return@forEach
+                if (ref(instructions.getOrNull(index + 2) ?: return@forEach) !=
+                    "LX/1J8;->A01:LX/1Ib;") return@forEach
+                val capture = (index until minOf(index + 12, instructions.size))
+                    .firstNotNullOfOrNull { i ->
+                        val r = ref(instructions[i]) ?: return@firstNotNullOfOrNull null
+                        if (instructions[i].opcode == Opcode.IGET_OBJECT &&
+                            r.startsWith("${cls.type}->") &&
+                            r.endsWith(":Ljava/lang/Object;") &&
+                            ref(instructions.getOrNull(i + 1) ?: return@firstNotNullOfOrNull null) == vm
+                        ) r.substringAfter("->").substringBefore(":") else null
+                    } ?: return@forEach
+                val clears = instructions.indices.filter {
+                    instructions[it].opcode == Opcode.SPUT_BOOLEAN &&
+                        ref(instructions[it]) == "LX/1J8;->A0E:Z"
+                }
+                if (clears.size != 1) return@forEach
+                gates += Gate(cls.type, m.id(), index,
+                    primaryRef.substringAfter("->").substringBefore(":"),
+                    capture, clears.single())
+            }
+        }
+    }
+    val gate = gates.singleOrNull()
+        ?: throw PatchException("Share picker: consumer gate not unique: $gates")
+    val gateMethod = method(gate.type, gate.methodId)
+    gateMethod.addInstructions(gate.clearIndex + 1,
+        "invoke-static {}, $picker->clearTarget()V")
+    // v2 is dead at the gate: first written later in the segment.
+    gateMethod.addInstructions(gate.index + 1, """
+        iget-object v2, v0, ${gate.type}->${gate.captureField}:Ljava/lang/Object;
+        check-cast v2, $vm
+        iget-object v2, v2, $vm->A0c:Ljava/lang/String;
+        invoke-static {v1, v2}, $picker->shouldConsume(ZLjava/lang/String;)Z
+        move-result v1
+    """.trimIndent())
+
+    // 3. Consumer gate B: the defer flag computed from isPrimary and
+    // the staged pending flag. Insert defer() at the merge point.
+    data class Defer(val type: String, val methodId: String, val index: Int,
+                     val register: Int, val primaryField: String,
+                     val captureField: String, val clearIndex: Int)
+    val defers = mutableListOf<Defer>()
+    classDefForEach { cls ->
+        cls.methods.forEach { m ->
+            val instructions = m.implementation?.instructions?.toList() ?: return@forEach
+            instructions.indices.forEach { index ->
+                if (instructions[index].opcode != Opcode.SGET_BOOLEAN ||
+                    ref(instructions[index]) != "LX/1J8;->A0E:Z") return@forEach
+                val setOne = instructions.getOrNull(index + 1) ?: return@forEach
+                val branch = instructions.getOrNull(index + 2) ?: return@forEach
+                val setZero = instructions.getOrNull(index + 3) ?: return@forEach
+                if ((setOne as? NarrowLiteralInstruction)?.narrowLiteral != 1) return@forEach
+                if (branch.opcode != Opcode.IF_NEZ) return@forEach
+                if ((setZero as? NarrowLiteralInstruction)?.narrowLiteral != 0) return@forEach
+                val register = (setOne as? OneRegisterInstruction)?.registerA
+                    ?: return@forEach
+                if ((setZero as? OneRegisterInstruction)?.registerA != register) return@forEach
+                val primary = (index - 3 until index).firstNotNullOfOrNull { i ->
+                    if (i < 0) return@firstNotNullOfOrNull null
+                    val r = ref(instructions[i]) ?: return@firstNotNullOfOrNull null
+                    if (instructions[i].opcode == Opcode.IGET_BOOLEAN &&
+                        r.startsWith("${cls.type}->") && r.endsWith(":Z")
+                    ) r.substringAfter("->").substringBefore(":") else null
+                } ?: return@forEach
+                val capture = (index until minOf(index + 16, instructions.size))
+                    .firstNotNullOfOrNull { i ->
+                        val r = ref(instructions[i]) ?: return@firstNotNullOfOrNull null
+                        if (instructions[i].opcode == Opcode.IGET_OBJECT &&
+                            r.startsWith("${cls.type}->") &&
+                            r.endsWith(":Ljava/lang/Object;") &&
+                            ref(instructions.getOrNull(i + 1) ?: return@firstNotNullOfOrNull null) == vm
+                        ) r.substringAfter("->").substringBefore(":") else null
+                    } ?: return@forEach
+                val clears = instructions.indices.filter {
+                    instructions[it].opcode == Opcode.SPUT_BOOLEAN &&
+                        ref(instructions[it]) == "LX/1J8;->A0E:Z"
+                }
+                if (clears.size != 1) return@forEach
+                defers += Defer(cls.type, m.id(), index + 4, register,
+                    primary, capture, clears.single())
+            }
+        }
+    }
+    val defer = defers.singleOrNull()
+        ?: throw PatchException("Share picker: defer site not unique: $defers")
+    val deferMethod = method(defer.type, defer.methodId)
+    deferMethod.addInstructions(defer.clearIndex + 1,
+        "invoke-static {}, $picker->clearTarget()V")
+    // v1/v2 are overwritten at the merge point and v4 is dead there.
+    // The stock branch jumps straight to the merge instruction, so
+    // retarget it at the inserted code or that path would skip defer().
+    deferMethod.addInstructions(defer.index, """
+        move/from16 v1, v${defer.register}
+        iget-boolean v2, v0, ${defer.type}->${defer.primaryField}:Z
+        iget-object v4, v0, ${defer.type}->${defer.captureField}:Ljava/lang/Object;
+        check-cast v4, $vm
+        iget-object v4, v4, $vm->A0c:Ljava/lang/String;
+        invoke-static {v1, v2, v4}, $picker->defer(ZZLjava/lang/String;)Z
+        move-result v${defer.register}
+    """.trimIndent())
+    val deferImpl = deferMethod.implementation!!
+    val branchRegister = (deferImpl.instructions[defer.index - 2]
+        as OneRegisterInstruction).registerA
+    deferImpl.replaceInstruction(defer.index - 2, BuilderInstruction21t(
+        Opcode.IF_NEZ, branchRegister, deferImpl.newLabelForIndex(defer.index)))
+
+    // 4. Conversation screen composition hook, right after the
+    // restart group opens so the version-state read is in scope.
+    val screenSignature = "(LX/3FH;LX/4OW;$vm" +
+        "Ljava/lang/Long;Ljava/lang/String;Ljava/lang/String;" +
+        "Lkotlin/jvm/functions/Function1;IIZZZZ)V"
+    val screens = mutableListOf<Pair<String, String>>()
+    classDefForEach { cls ->
+        cls.methods.forEach { m ->
+            if (m.id().endsWith(screenSignature)) screens += cls.type to m.id()
+        }
+    }
+    val screen = screens.singleOrNull()
+        ?: throw PatchException("Share picker: conversation screen not unique: $screens")
+    val screenInstructions = instructionsOf(screen.first, screen.second)
+    val groupSites = screenInstructions.indices.filter {
+        ref(screenInstructions[it]) == "LX/3FH;->Azo(I)V"
+    }
+    if (groupSites.size != 1) throw PatchException(
+        "Share picker: restart group site not unique: $groupSites")
+    // v14/v15 are dead here: first written much later in the screen.
+    method(screen.first, screen.second).addInstructions(
+        groupSites.single() + 1, """
+        move-object/from16 v14, p0
+        move-object/from16 v15, p2
+        invoke-static {v14, v15}, Lluvztroy/muse/share/ShareSheetHelper;->maybeShow(LX/3FH;$vm)V
+    """.trimIndent())
+
+    println("Share to side chat picker installed: gate ${gate.type}, " +
+        "defer ${defer.type} v${defer.register}, screen ${screen.first}")
+}
+
+val museSharePicker = bytecodePatch(
+    name = "Share to side chat",
+    description = "Choose main chat, a new side chat or an existing " +
+        "side chat when sharing into Muse.",
+    default = true
+) {
+    compatibleWith(museCompatibility)
+    extendWith("muse/sharepicker.dex")
+    extendWith("muse/sharehelper.dex")
+    execute {
+        requireInput(packageMetadata)
+        applySharePicker()
+    }
 }
