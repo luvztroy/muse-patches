@@ -27,6 +27,7 @@ import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction22c
 import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
@@ -206,28 +207,6 @@ private object JsonMenuItemFingerprint : Fingerprint(
             setOf("\$t" to "I") +
             (0..5).map { "A0$it" to "Ljava/lang/Object;" }.toSet() +
             (6..8).map { "A0$it" to "Ljava/lang/String;" }.toSet()
-    }
-)
-private object HeaderButtonFingerprint : Fingerprint(
-    returnType = "V",
-    parameters = listOf("L", "L", "L", "Lkotlin/jvm/functions/Function0;", "I", "I", "Z"),
-    custom = { method, _ ->
-        val refs = method.implementation?.instructions?.mapNotNull { ref(it) } ?: emptyList()
-        refs.any { it == "LX/15e;->A03:LX/15e;" } &&
-            refs.any { it.startsWith("LX/0T7;->A03(LX/3FH;LX/4OW;LX/4OW;") }
-    }
-)
-private object IconSurfaceFingerprint : Fingerprint(
-    returnType = "V",
-    parameters = listOf(
-        "L", "L", "L", "L", "L", "L", "Ljava/lang/String;",
-        "Lkotlin/jvm/functions/Function0;", "F", "F", "I", "I", "I", "Z", "Z"
-    ),
-    custom = { method, classDef ->
-        classDef.type == "LX/0T7;" &&
-            method.implementation?.instructions?.any {
-                ref(it)?.startsWith("LX/2Ss;->A01(LX/36F;LX/3zX;LX/4OW;LX/3tr;") == true
-            } == true
     }
 )
 private object ApplicationFingerprint : Fingerprint(
@@ -460,75 +439,135 @@ val museCrashClipboard = bytecodePatch(
     }
 }
 
-private fun BytecodePatchContext.applyLongPress() {
-    // Muse 21 header: forwards onClick to the icon surface (below).
-    // forwards onClick (v18) to the icon surface LX/0T6.A03 at one call site.
-    val header = HeaderButtonFingerprint.matchSingle()
-    val headerMethod = method(header.originalClassDef.type, header.originalMethod.id())
-    val headerImpl = headerMethod.implementation!!
-    val surfaceCall = headerImpl.instructions.indices.singleOrNull { index ->
-        ref(headerImpl.instructions[index])?.startsWith("LX/0T7;->A03(LX/3FH;LX/4OW;LX/4OW;") == true
-    } ?: throw PatchException("Side Panel icon surface call changed; unsupported build")
-    val callRegisters = headerImpl.instructions[surfaceCall].registersUsed
-    if (callRegisters.size != 16) throw PatchException("Side Panel icon surface registers changed")
-    val composerRegister = callRegisters[0]
-    val onClickRegister = callRegisters[7]
-    // Enum register: the move-object/from16 feeding parameter 2 (v24 in the
-    // stock build), found via the SidePanel comparison operand instead.
-    val sidePanelRead = headerImpl.instructions.indices.singleOrNull { index ->
-        ref(headerImpl.instructions[index]) == "LX/15e;->A03:LX/15e;"
-    } ?: throw PatchException("Side Panel enum read changed; unsupported build")
-    val compare = headerImpl.instructions.getOrNull(sidePanelRead + 1) as? TwoRegisterInstruction
-        ?: throw PatchException("Side Panel enum comparison changed")
-    val enumRegister = compare.registerA
-    // onClick is moved into a high register for the range call; wrap from
-    // its source register instead, since invoke-static only takes v0-v15.
-    val onClickMove = headerImpl.instructions.getOrNull(surfaceCall - 1)
-        as? TwoRegisterInstruction
-        ?: throw PatchException("Side Panel onClick move changed")
-    if (onClickMove.registerA != onClickRegister) throw PatchException(
-        "Side Panel onClick move target changed")
-    val onClickSource = onClickMove.registerB
-    headerMethod.addInstructions(surfaceCall, """
-        invoke-static {v$enumRegister, v$onClickSource, v$composerRegister}, Lcom/facebook/aura/settings/internal/mcdebug/SidePanelShortcutCallback;->maybeWrap(LX/15e;Lkotlin/jvm/functions/Function0;LX/3FH;)Lkotlin/jvm/functions/Function0;
-        move-result-object v$onClickRegister
-    """.trimIndent())
+// Sidebar collapse state: one holder class with three MutableState<Boolean>
+// fields (collapsed flags for TABS, MORE and SIDE CHATS, default false =
+// expanded), created with rememberSaveable in the drawer composition. The
+// saved state dies with the drawer, so sections reset to expanded on
+// reopen. Sticky sections restores each flag from SharedPreferences in the
+// holder constructor and writes it back on every header toggle.
+private fun BytecodePatchContext.applyStickySections() {
+    val mutableState = "Landroidx/compose/runtime/MutableState;"
+    val candidates = mutableListOf<String>()
+    classDefForEach { cls ->
+        val states = cls.fields.count { it.type == mutableState }
+        val ctor3 = cls.methods.any {
+            it.name == "<init>" &&
+                it.parameterTypes.map { p -> p.toString() } == listOf("Z", "Z", "Z")
+        }
+        val ctor0 = cls.methods.any { it.name == "<init>" && it.parameterTypes.isEmpty() }
+        if (states == 3 && ctor3 && ctor0) candidates += cls.type
+    }
+    val collapseType = candidates.singleOrNull()
+        ?: throw PatchException("Collapse state class not unique: $candidates")
+    fun collapseField(reference: String?): String? {
+        if (reference == null || !reference.startsWith("$collapseType->")) return null
+        if (!reference.endsWith(":$mutableState")) return null
+        return reference.substringAfter("->").substringBefore(":")
+    }
+    // Section identity from the header title string resource read right
+    // before the collapsed flag: Tabs, More and Side chats on 21.0.0.30.138.
+    val sections = listOf(
+        "Tabs" to 0x7f120b72,
+        "More" to 0x7f120b52,
+        "SideChats" to 0x7f120b67
+    )
+    val fieldBySection = mutableMapOf<String, String>()
+    classDefForEach { cls ->
+        cls.methods.forEach { m ->
+            val instructions = m.implementation?.instructions?.toList() ?: return@forEach
+            instructions.forEachIndexed { index, instruction ->
+                val value = (instruction as? NarrowLiteralInstruction)?.narrowLiteral
+                val section = sections.firstOrNull { it.second == value }?.first
+                    ?: return@forEachIndexed
+                val field = (index..minOf(index + 11, instructions.lastIndex))
+                    .firstNotNullOfOrNull { collapseField(ref(instructions[it])) }
+                    ?: return@forEachIndexed
+                val previous = fieldBySection.put(section, field)
+                if (previous != null && previous != field) throw PatchException(
+                    "Section $section maps to both $previous and $field")
+            }
+        }
+    }
+    if (fieldBySection.size != sections.size ||
+        fieldBySection.values.toSet().size != sections.size) {
+        throw PatchException("Sidebar sections not resolved: $fieldBySection")
+    }
+    val sectionByField = fieldBySection.entries.associate { it.value to it.key }
+    val helper = "Lluvztroy/muse/sticky/StickySections;"
 
-    // Icon surface LX/0T6.A02 builds its clickable modifier with
-    // LX/2So.A01(indication, role, modifier, interaction, label, onClick,
-    // enabled). Swap that one call for maybeCombinedClickable, which
-    // upgrades to combinedClickable only for the Side Panel callback.
-    val surface = IconSurfaceFingerprint.matchSingle()
-    val surfaceMethod = method(surface.originalClassDef.type, surface.originalMethod.id())
-    val surfaceImpl = surfaceMethod.implementation!!
-    val clickableCall = surfaceImpl.instructions.indices.singleOrNull { index ->
-        ref(surfaceImpl.instructions[index])?.startsWith(
-            "LX/2Ss;->A01(LX/36F;LX/3zX;LX/4OW;LX/3tr;"
-        ) == true
-    } ?: throw PatchException("Elevated icon clickable call changed; unsupported build")
-    val clickableRegisters = surfaceImpl.instructions[clickableCall].registersUsed
-    if (clickableRegisters.size != 7) throw PatchException("Elevated icon clickable registers changed")
-    val resultRegister = (surfaceImpl.instructions.getOrNull(clickableCall + 1)
-        as? OneRegisterInstruction)?.registerA
-        ?: throw PatchException("Elevated icon clickable result changed")
-    val first = clickableRegisters.first()
-    val last = clickableRegisters.last()
-    surfaceMethod.replaceInstructions(clickableCall, """
-        invoke-static/range {v$first .. v$last}, Lcom/facebook/aura/settings/internal/mcdebug/SidePanelShortcutCallback;->maybeCombinedClickable(LX/36F;LX/3zX;LX/4OW;LX/3tr;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Z)LX/4OW;
-        move-result-object v$resultRegister
-    """.trimIndent())
-    println("Debug long-press added to the Side Panel menu; tap behavior remains delegated to the original callback.")
+    // Restore: constructor parameters are stored into the three fields in
+    // order, so map each parameter to its section and seed it from prefs.
+    val ctor = method(collapseType, "<init>(ZZZ)V")
+    val storedFields = ctor.implementation!!.instructions.mapNotNull {
+        if (it.opcode == Opcode.IPUT_OBJECT) collapseField(ref(it)) else null
+    }
+    if (storedFields.size != 3 || storedFields.toSet() != sectionByField.keys) {
+        throw PatchException("Collapse constructor field order changed: $storedFields")
+    }
+    val restore = storedFields.mapIndexed { index, field ->
+        val section = sectionByField.getValue(field)
+        """
+        invoke-static {p${index + 1}}, $helper->restore$section(Z)Z
+        move-result p${index + 1}
+        """.trimIndent()
+    }.joinToString("\n")
+    ctor.addInstructions(0, restore)
+
+    // Save: each header toggle reads its flag, xors it and writes it back.
+    // Exactly one such site exists per section; persist the new value there.
+    data class Toggle(val type: String, val methodId: String, val index: Int,
+                      val register: Int, val section: String)
+    val toggles = mutableListOf<Toggle>()
+    classDefForEach { cls ->
+        cls.methods.forEach { m ->
+            val instructions = m.implementation?.instructions?.toList() ?: return@forEach
+            val fields = instructions.mapNotNull { collapseField(ref(it)) }.toSet()
+            if (fields.size != 1) return@forEach
+            val xors = instructions.indices.filter { index ->
+                ref(instructions[index])?.endsWith("->A1Z($mutableState)Z") == true &&
+                    instructions.getOrNull(index + 2)?.opcode == Opcode.XOR_INT_LIT8 &&
+                    (instructions[index + 2] as? NarrowLiteralInstruction)?.narrowLiteral == 1
+            }
+            if (xors.size != 1) return@forEach
+            val xorIndex = xors.single() + 2
+            val register = (instructions[xorIndex] as TwoRegisterInstruction).registerA
+            toggles += Toggle(cls.type, m.id(), xorIndex, register,
+                sectionByField.getValue(fields.single()))
+        }
+    }
+    if (toggles.size != sections.size ||
+        toggles.map { it.section }.toSet().size != sections.size) {
+        throw PatchException("Sidebar toggles not resolved: $toggles")
+    }
+    toggles.forEach { toggle ->
+        method(toggle.type, toggle.methodId).addInstructions(toggle.index + 1, """
+            invoke-static {v${toggle.register}}, $helper->save${toggle.section}(Z)V
+        """.trimIndent())
+    }
+
+    val attach = ApplicationFingerprint.matchSingle()
+    val target = method(attach.originalClassDef.type, attach.originalMethod.id())
+    val contextRegister = target.implementation!!.registerCount - 1
+    val installRef = com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference(
+        helper, "install", listOf("Landroid/content/Context;"), "V")
+    target.implementation!!.addInstruction(0,
+        com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction3rc(
+            Opcode.INVOKE_STATIC_RANGE, contextRegister, 1, installRef))
+    println("Sticky sections installed: $fieldBySection")
 }
 
-val museDebugLongPress = bytecodePatch(
-    name = "Debug settings long-press",
-    description = "Open Internal Settings by long-pressing the top-left menu button.",
+val museStickySections = bytecodePatch(
+    name = "Sticky sections",
+    description = "Sidebar sections stay expanded or collapsed until you " +
+        "change them, even after restarting the app.",
     default = true
 ) {
     compatibleWith(museCompatibility)
-    dependsOn(museMcDebug)
-    extendWith("muse/longpress.dex")
-    execute { applyLongPress() }
+    extendWith("muse/stickysections.dex")
+    execute {
+        requireInput(packageMetadata)
+        applyStickySections()
+    }
 }
 
 // Muse 21 OptionsMenu: the menu builder and click handler are merged
